@@ -154,6 +154,7 @@ class NFSamplerProcess(mp.Process):
         self._progress_path = os.path.join(sd, f"progress_{self.worker_id}.json")
         sys.stdout = open(os.path.join(sd, f"stdout_{self.worker_id}.log"), "a", buffering=1)
         sys.stderr = open(os.path.join(sd, f"stderr_{self.worker_id}.log"), "a", buffering=1)
+        os.dup2(sys.stdout.fileno(), 1); os.dup2(sys.stderr.fileno(), 2)   # C++ (GUNDAM) output to the worker's own logs
         self._logger = logging.getLogger(f"sampling.{os.getpid()}")
         self._logger.setLevel(logging.INFO)
         self._logger.propagate = False
