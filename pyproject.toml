@@ -30,7 +30,7 @@ dependencies = [
     "scipy",
     "matplotlib",
     "tqdm",
-    "normflows>=1.7.3",
+    "normflows==1.7.3",   # exact: tested bit-identical to the fork it replaces (c6616b1)
 ]
 
 [project.optional-dependencies]
