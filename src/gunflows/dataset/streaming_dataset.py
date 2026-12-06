@@ -362,20 +362,18 @@ class StreamingDataset(BaseSystematicDataset):
                 if self.shift_mode == "per_batch":
                     med = torch.median(log_q_anchor - log_p_adj)
                     log_p_adj = log_p_adj + med
-                    if self.mean_shift:
-                        w = torch.exp(log_q_anchor - log_p_adj)
-                        q = torch.quantile(w, 0.995)
-                        w = w[w <= q].clamp_min(1e-40)
-                        log_p_adj = log_p_adj + torch.log(w.mean())
+                    if self.mean_shift:   # in log space, as below
+                        lw = log_q_anchor - log_p_adj
+                        lw = lw[lw <= torch.quantile(lw, 0.995)].clamp_min(np.log(1e-40))
+                        log_p_adj = log_p_adj + torch.logsumexp(lw, 0) - np.log(len(lw))
                 log_q_adj = log_p_adj
             elif self.shift_mode == "per_batch":
                 med = torch.median(log_q_adj - log_p_adj)
                 log_p_adj = log_p_adj + med
-                if self.mean_shift:
-                    w = torch.exp(log_q_adj - log_p_adj)
-                    q = torch.quantile(w, 0.995)
-                    w = w[w <= q].clamp_min(1e-40)
-                    log_p_adj = log_p_adj + torch.log(w.mean())
+                if self.mean_shift:   # log of the mean weight below its 99.5 % quantile, in log space: exp overflows float32 once log w spreads past 88
+                    lw = log_q_adj - log_p_adj
+                    lw = lw[lw <= torch.quantile(lw, 0.995)].clamp_min(np.log(1e-40))
+                    log_p_adj = log_p_adj + torch.logsumexp(lw, 0) - np.log(len(lw))
 
             data_std_list.append(data_std)
             log_q_list.append(log_q_adj)
@@ -410,11 +408,10 @@ class StreamingDataset(BaseSystematicDataset):
         if self.shift_mode == "global":
             shift = torch.median(self.log_q - self.log_p)
             self.log_p = self.log_p + shift
-            if self.mean_shift:
-                w = torch.exp(self.log_q - self.log_p)
-                q = torch.quantile(w, 0.995)
-                w = w[w <= q].clamp_min(1e-40)
-                self.log_p = self.log_p + torch.log(w.mean())
+            if self.mean_shift:   # same, in log space
+                lw = self.log_q - self.log_p
+                lw = lw[lw <= torch.quantile(lw, 0.995)].clamp_min(np.log(1e-40))
+                self.log_p = self.log_p + torch.logsumexp(lw, 0) - np.log(len(lw))
 
         self.cov = meta_last["cov"]; self.true_cov = meta_last["true_cov"]
         self.mean = meta_last["mean"]; self.titles = meta_last["titles"]
