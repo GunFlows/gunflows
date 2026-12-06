@@ -16,7 +16,7 @@ works against any likelihood implementing the same small interface.
 pip install .          # from a checkout of this repo
 ```
 
-Requires Python >= 3.9. Pulls in `torch`, `hydra-core`, `omegaconf`, `numpy`,
+Requires Python >= 3.10. Pulls in `torch`, `hydra-core`, `omegaconf`, `numpy`,
 `scipy`, `matplotlib`, `normflows`. No GUNDAM, no ROOT, no container needed for
 the core library or the toy-likelihood demo.
 
