@@ -36,17 +36,20 @@ def main(cfg: DictConfig) -> None:
 
     torch.manual_seed(cfg.seed if "seed" in cfg else 42)
 
-    # the bounded-coordinate list, also as the file the scale study wrote next to each training
+    # the bounded-coordinate list and the mixture base, also as the files the scale study wrote next to each training
     run_dir = HydraConfig.get().runtime.output_dir
     with open(os.path.join(run_dir, "reparam.json"), "w") as f:
         json.dump([list(r) for r in (cfg.dataset.get("reparam") or [])], f)
+    if cfg.model.get("mixture_base"):
+        with open(os.path.join(run_dir, "mixbase.json"), "w") as f:
+            json.dump(os.path.abspath(str(cfg.model.mixture_base)), f)
 
     dataset = instantiate(cfg.dataset)
     mode = "files" if (hasattr(cfg, "data") and cfg.data.get("starting_folder", None)) else "sampler"
     print(f"Dataset mode: {mode}.")
     print(f"Dataset loaded with {len(dataset)} samples.")
 
-    base = build_base(cfg.model.total_dim)
+    base = build_base(cfg.model.total_dim, cfg.model.get("mixture_base"))
     tail_bounds = torch.ones(cfg.model.dim_spline) * cfg.model.tail_bound
     flows = build_flow_layers(
         cfg.model.nflows,

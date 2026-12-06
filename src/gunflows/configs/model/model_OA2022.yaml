@@ -17,3 +17,5 @@ context_transform: true
 n_context_flows: 12
 n_hidden_layers: 2
 hidden_dim: 512
+
+mixture_base: null        # npz with mu, cov, pi (e.g. <run>/inputs/init/mixbase_c.npz): one base Gaussian per posterior mode

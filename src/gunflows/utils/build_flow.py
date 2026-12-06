@@ -14,7 +14,12 @@ import normflows as nf
 from gunflows.flows.systematic_flow import SystematicFlow
 
 
-def build_base(dim: int) -> nf.distributions.DiagGaussian:
+def build_base(dim: int, mixture_base: str | None = None, n_modes: int | None = None):
+    """Standard normal base, or a Gaussian mixture (one component per posterior mode): from the npz `mixture_base`, or with
+    `n_modes` components of the right shape only, to be filled by load_state_dict."""
+    if mixture_base is not None or n_modes is not None:
+        from gunflows.mixture_base import MixtureBase
+        return MixtureBase(mixture_base) if mixture_base is not None else MixtureBase(n_modes=n_modes, dim=dim)
     return nf.distributions.DiagGaussian(dim, trainable=False)
 
 

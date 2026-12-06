@@ -232,7 +232,7 @@ class NFSamplerProcess(mp.Process):
         nll = llh.inject_params_and_compute_likelihood(np.asarray(self._rp.to_theta(x)).tolist(), extend_continue=False)[0]
         return nll if nll == -1 else float(nll) - float(self._rp.log_jac(x))
 
-    def _build_model_from_meta(self, meta: dict):
+    def _build_model_from_meta(self, meta: dict, n_modes: int | None = None):
         mod = importlib.import_module("gunflows.utils.build_flow")
         build_base = getattr(mod, "build_base")
         build_flow_layers = getattr(mod, "build_flow_layers")
@@ -250,7 +250,7 @@ class NFSamplerProcess(mp.Process):
         n_hidden    = int(meta.get("n_hidden_layers", 2))
         hidden_dim  = int(meta.get("hidden_dim", 64))
 
-        base = build_base(total_dim)
+        base = build_base(total_dim, n_modes=n_modes)   # mixture base: its shape from the checkpoint, its values loaded with it
         tail_bounds = torch.ones(dim_spline) * tail_bound
         flows = build_flow_layers(nflows, dim_spline, hidden, nlayers, nbins, tail_bounds, n_context=(total_dim - dim_spline))
 
@@ -310,7 +310,7 @@ class NFSamplerProcess(mp.Process):
             need = {"total_dim","dim_spline","nflows","hidden","nlayers","nbins","tail_bound"}
             if need.issubset(set(meta.keys())):
                 if self._logger: self._logger.info("Rebuilding NF from meta hyperparameters")
-                m = self._build_model_from_meta(meta)
+                m = self._build_model_from_meta(meta, n_modes=obj["q0.mu"].shape[0] if "q0.mu" in obj else None)
                 m.load_state_dict(obj, strict=True)
                 m.to(self._device()).eval()
                 return m
