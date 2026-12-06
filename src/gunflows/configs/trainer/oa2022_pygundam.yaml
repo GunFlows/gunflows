@@ -20,6 +20,8 @@ loss:
   kwargs:
     a: 1.0
     b: 1.0
+    # kl_symmetric also takes clip_quantile (weights clipped at their batch quantile; the ladder: 0.999) and temper (adaptive
+    # tempering, effective fraction kept; the ladder: 0.2): ++experiment.trainer.loss.kwargs.clip_quantile=0.999
 
 warmup_k: 500
 stage_len: 500

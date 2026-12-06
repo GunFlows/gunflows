@@ -22,6 +22,30 @@ __all__ = [
 def _cap_logw(log_w: torch.Tensor, cap: float) -> torch.Tensor:
     return torch.exp(torch.clamp(log_w, max=float(np.log(cap))))
 
+def _trunc_logw(log_w: torch.Tensor, q: float) -> torch.Tensor:
+    """Weights clipped at their batch q-quantile and scaled so the clip value is 1: the top (1 - q) of the draws weigh the same.
+    In 300-1000 dimensions log w spreads over hundreds and the raw weights put a batch of 8000 on 2-5 draws; a cap at
+    mean x sqrt(N) (Ionides) does not help at that spread, a quantile cap keeps a fixed share of the batch (scale study)."""
+    cap = torch.quantile(log_w.detach().reshape(-1).double(), q).to(log_w.dtype)
+    return torch.exp(torch.minimum(log_w, cap) - cap)
+
+
+def _temper_beta(log_w: torch.Tensor, target: float, q: float) -> float:
+    """Adaptive tempering: the largest beta in (0, 1] for which the weights (p/g)^beta, clipped as in _trunc_logw, keep a
+    fraction `target` of the batch effective (Kish). While the flow is far from p (log w spread >~ 10, so ~1 % of a batch carries
+    the plain loss) the batch trains towards p^beta g^(1-beta) with well-averaged steps; beta reaches 1 once the batch is good enough."""
+    lw = log_w.detach().reshape(-1).double()
+    def frac(b):
+        w = _trunc_logw(b * lw, q); return float(w.sum() ** 2 / (w ** 2).sum() / len(w))
+    if frac(1.0) >= target:
+        return 1.0
+    lo, hi = 0.0, 1.0
+    for _ in range(25):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if frac(mid) >= target else (lo, mid)
+    return lo
+
+
 def _ess(w: torch.Tensor) -> float:
     return (w.sum() ** 2 / w.pow(2).sum()).item()
 
@@ -223,6 +247,8 @@ def kl_symmetric(
     b=1.0,
     cap_f=np.exp(50),
     cap_r=np.exp(500),
+    clip_quantile=None,
+    temper=None,
     return_extra=False,
     validation=False,
     save_dir=".",
@@ -236,6 +262,13 @@ def kl_symmetric(
 
     log_w_r = log_q - log_g
     w_r = _cap_logw(log_w_r, cap_r)
+    beta = 1.0
+    if clip_quantile is not None:   # weights clipped at their batch quantile instead of the absolute caps (the ladder: 0.999)
+        beta = _temper_beta(log_w_f, float(temper), float(clip_quantile)) if temper else 1.0
+        if beta < 1:   # tempered target p^beta g^(1-beta): forward weights (p/g)^beta, and log_pq against the same target
+            log_w_f = beta * log_w_f
+            log_pq = beta * (log_p - model.log_norm) + (1 - beta) * log_g - log_q
+        w_f, w_r = _trunc_logw(log_w_f, float(clip_quantile)), _trunc_logw(log_w_r, float(clip_quantile))
 
     loss = torch.mean(a * w_f * log_pq - b * w_r * log_pq)
 
@@ -245,6 +278,7 @@ def kl_symmetric(
         _print_symmetric_diag(
             "KL", torch.mean(w_f * log_pq), -torch.mean(w_r * log_pq), log_pq, w_f, w_r
         )
+        if temper: print(f"Tempering beta: {beta:.4f}")
 
     if not return_extra:
         return loss
