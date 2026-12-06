@@ -361,6 +361,7 @@ class NFSamplerProcess(mp.Process):
             self._write_progress(0, "unknown", status="starting")
             torch.set_grad_enabled(False)
             rng = torch.Generator().manual_seed(self.seed)
+            torch.manual_seed(self.seed)   # nf_model.sample uses the global generator, inherited identically by every forked worker
 
             llh = self._load_llh() if self.llh_config else None
             if llh is not None:
