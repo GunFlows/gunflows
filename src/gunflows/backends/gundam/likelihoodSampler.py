@@ -1,5 +1,6 @@
-
-
+"""GUNDAM likelihood backend (gunflows.likelihood_sampler.base.LikelihoodSamplerProtocol), for GUNDAM `main`'s Python module.
+The only place in gunflows that imports GUNDAM and ROOT; imported only when a training or a check uses
+sampler_target: gunflows.backends.gundam.LikelihoodSampler."""
 try:
     import GUNDAM
 except ImportError:
@@ -9,7 +10,7 @@ try:
 except ImportError:
     raise ImportError("ROOT module not found. Please ensure ROOT/PyROOT is properly installed and in your Python path.")
 import argparse
-from gunflows.backends.gundam.pygundam_utils import big_vector_summary, convert_TH2D_to_TMatrix, convert_to_eigenspace, log_multivariate_normal_pdf
+from gunflows.backends.gundam.pygundam_utils import big_vector_summary
 from tqdm import tqdm
 import sys
 import time
@@ -29,7 +30,7 @@ def pushd(path: str):
         os.chdir(prev)
 
 class LikelihoodSampler:
-    def __init__(self, config_file, override_files=None, threads=1, data_is_asimov=False, seed=None, llh_cwd=None, light_mode=False):
+    def __init__(self, config_file, override_files=None, threads=1, data_is_asimov=False, seed=None, llh_cwd=None, light_mode=False, gpu=False):
         """
         Initialize the LikelihoodSampler with the given configuration.
         Parameters:
@@ -39,7 +40,9 @@ class LikelihoodSampler:
         - data_is_asimov: Boolean indicating if the data is Asimov (True) or real data (False).
         - seed: Random seed for reproducibility. If None, uses current time.
         - llh_cwd: Directory to change to before loading the config file. If None, uses current directory.
+        - gpu: run GUNDAM's propagation on the GPU (its cache manager; needs a CUDA build of GUNDAM), as gundamFitter --gpu.
         """
+        self.gpu = bool(gpu)
         self.likelihood_interface = None
         self.cb = None
         self.cr = None
@@ -65,6 +68,10 @@ class LikelihoodSampler:
     def _initialize(self, config_file, override_files, threads, data_is_asimov, seed, light_mode):
 
         GUNDAM.setNumberOfThreads(threads)
+        if self.gpu:   # GUNDAM's cache manager, as gundamFitter --gpu
+            if not hasattr(GUNDAM, "enableLegacyCacheManager"):
+                raise RuntimeError("gpu=True needs GUNDAM.enableLegacyCacheManager(), which this GUNDAM build does not have")
+            GUNDAM.enableLegacyCacheManager()
         GUNDAM.setLightOutputMode(True)
         self.app = GUNDAM.GundamApp("GUNDAM: likelihood sampler")
 
@@ -120,7 +127,6 @@ class LikelihoodSampler:
         self.load_postfit_covariance_in_propagator()
 
         print(f"Number of parameters in the likelihood interface: {self.get_number_of_parameters()}")
-        print("Propagator covariance matrix shape: ", self.propagator.getParametersManager().getGlobalCovarianceMatrix().GetNrows(), "x", self.propagator.getParametersManager().getGlobalCovarianceMatrix().GetNcols())
 
         # Open an output file (will be added later)
         # self.app.openOutputFile(self.output_file)
@@ -190,27 +196,6 @@ class LikelihoodSampler:
         self.fitter.setConfig(fitter_engine_config)
         self.fitter.configure()
 
-    def reset_prior_values(self, values):
-        """
-        Reset the prior parameter values to the given values.
-        This is useful if you want to change the prior values after initialization.
-        """
-        if self.propagator is None:
-            raise RuntimeError("The propagator object is not initialized.")
-        n = 0
-        previous_priors = []
-        for par_set in self.propagator.getParametersManager().getParameterSetsList():
-            if par_set.isEnabled():
-                for par in par_set.getParameterList():
-                    if par.isEnabled():
-                        previous_priors.append(par.getPriorValue())
-                        par.setPriorValue(values[n])
-                        n += 1
-        if n != len(values):
-            # If the number of values does not match, reset to previous priors
-            self.reset_prior_values(self.prior_parameter_values)
-            raise ValueError(f"reset_prior_values: Number of values provided ({len(values)}) does not match the number of parameters ({n}).")
-
     def inject_parameter_values(self, values):
         """
         Inject the given vector of parameter values into the propagator.
@@ -242,7 +227,7 @@ class LikelihoodSampler:
             if par_set.isEnabled():
                 for par in par_set.getParameterList():
                     if par.isEnabled() and par.getFullTitle() == par_name:
-                        return (par.getPhysicalLimits().min, par.getParameterLimits().max)
+                        return (par.getPhysicalLimits()[0], par.getPhysicalLimits()[1])
         raise ValueError(f"Parameter '{par_name}' not found in the propagator.")
 
     def get_parameter_limits(self,par_name):
@@ -256,7 +241,7 @@ class LikelihoodSampler:
             if par_set.isEnabled():
                 for par in par_set.getParameterList():
                     if par.isEnabled() and par.getFullTitle() == par_name:
-                        return (par.getParameterLimits().min, par.getParameterLimits().max)
+                        return tuple(par.getParameterLimits())
         raise ValueError(f"Parameter '{par_name}' not found in the propagator.")
 
     def inject_params_and_compute_likelihood(self, values, extend_continue=True, verbose=0):
@@ -273,11 +258,10 @@ class LikelihoodSampler:
             if par_set.isEnabled():
                 for par in par_set.getParameterList():
                     if par.isEnabled():
-                        max = par.getParameterLimits().max
-                        min = par.getParameterLimits().min
                         if par.isInDomain(values[n], False):
                             par.setParameterValue(float(values[n]), False)
                         else:
+                            min, max = par.getParameterLimits()
                             if not extend_continue:
                                 print(f"ERROR| inject_params_and_compute_likelihood: physical value out of domain for {par.getFullTitle()}: "
                                       f"value={values[n]:.6g} not in [{min:.6g},{max:.6g}]. Returning NLL=-1.", flush=True)
@@ -300,7 +284,7 @@ class LikelihoodSampler:
                 par_set.propagateOriginalToEigen()
                 for par in par_set.getParameterList():
                     if par.isEnabled():
-                        if not par.isValueWithinBounds():
+                        if not par.isInDomain(par.getParameterValue()):   # = Parameter::isValueWithinBounds()
                             print(f"ERROR| inject_params_and_compute_likelihood: parameter {par.getFullTitle()} out of bounds AFTER eigen-decomposition. "
                                   f"physical value={par.getParameterValue():.6g}. Returning NLL=-1.", flush=True)
                             return -1,-1,0
@@ -316,8 +300,8 @@ class LikelihoodSampler:
         self.likelihood_interface.propagateAndEvalLikelihood()
         if verbose >= 2:
             print(f"computing LH at: {big_vector_summary(self.get_current_parameter_values(), 10)}")
-        NLL_stat = self.fitter.getLikelihoodInterface().getBuffer().statLikelihood / 2.
-        NLL_syst = self.fitter.getLikelihoodInterface().getBuffer().penaltyLikelihood / 2.
+        NLL_stat = self.likelihood_interface.getLastStatLikelihood() / 2.
+        NLL_syst = self.likelihood_interface.getLastPenaltyLikelihood() / 2.
         NLL_tot = NLL_stat + NLL_syst + out_of_domain_penalty
         if verbose >= 2:
            print(f"DEBUG| NLL: {NLL_stat} (stat) + {NLL_syst} (syst) + {out_of_domain_penalty} (OOD) = {NLL_tot}")
@@ -349,7 +333,7 @@ class LikelihoodSampler:
             print("Found config TNamed in ROOT file")
 
         # Read the configuration from the output file
-        config_json = GUNDAM.GenericToolbox.Json.readConfigJsonStr(config_tnamed.GetTitle())
+        config_json = GUNDAM.JsonType(config_tnamed.GetTitle())
         if not config_json:
             raise RuntimeError("Failed to read config JSON from TNamed title.")
         self.cb = GUNDAM.ConfigUtils.ConfigBuilder(config_json)
@@ -375,6 +359,9 @@ class LikelihoodSampler:
 
         tmatrix_tmp = self.fitter_root_file.Get("FitterEngine/propagator/globalCovarianceMatrix_TMatrixD")
         self.prefit_covariance_matrix = []
+        if not tmatrix_tmp:   # only kept for debugging; not every fit file has it
+            print("Pre-fit covariance matrix not in the fit file (FitterEngine/propagator/globalCovarianceMatrix_TMatrixD).")
+            return
         n_rows = tmatrix_tmp.GetNrows()
         n_cols = tmatrix_tmp.GetNcols()
         for i in range(n_rows):
@@ -384,24 +371,26 @@ class LikelihoodSampler:
             self.prefit_covariance_matrix.append(row)
 
     def load_postfit_covariance_in_propagator(self):
+        """The post-fit covariance of the fit file, as a list of lists in the parameter order of get_parameter_names(). Parameters
+        held fixed in the fit are left out of Hesse's matrix: their rows go back at their names, as zeros."""
         if self.fitter_root_file is None:
             raise ValueError("Postfit covariance matrix can only be loaded from a root file.")
-        postfit_covariance_matrix = self.fitter_root_file.Get("FitterEngine/postFit/Hesse/hessian/postfitCovarianceOriginal_TH2D")
-        if not postfit_covariance_matrix:
+        h = self.fitter_root_file.Get("FitterEngine/postFit/Hesse/hessian/postfitCovarianceOriginal_TH2D")
+        if not h:
             raise RuntimeError("Postfit covariance matrix not found in the root file [searched in \"FitterEngine/postFit/Hesse/hessian/postfitCovarianceOriginal_TH2D\"].")
-        tmatrix = convert_TH2D_to_TMatrix(postfit_covariance_matrix)
-        self.propagator.getParametersManager().setGlobalCovarianceMatrix(tmatrix)
-        # convert the covariance matrix to a list of lists
-        postfit_covariance_matrix = []
-        n_rows = tmatrix.GetNrows()
-        n_cols = tmatrix.GetNcols()
-        for i in range(n_rows):
-            row = []
-            for j in range(n_cols):
-                row.append(tmatrix[i,j])
-            postfit_covariance_matrix.append(row)
+        n_rows = h.GetNbinsX()
+        labels = [h.GetXaxis().GetBinLabel(i + 1) for i in range(n_rows)]
+        postfit_covariance_matrix = [[h.GetBinContent(i + 1, j + 1) for j in range(h.GetNbinsY())] for i in range(n_rows)]
+        names = [str(n) for n in self.get_parameter_names()]
+        if n_rows < len(names):
+            k = [names.index(l) for l in labels]
+            full = [[0.0] * len(names) for _ in names]
+            for a, i in enumerate(k):
+                for b, j in enumerate(k):
+                    full[i][j] = postfit_covariance_matrix[a][b]
+            postfit_covariance_matrix = full
         self.postfit_covariance_matrix = postfit_covariance_matrix
-        print("Post-Fit covariance matrix loaded into the propagator.")
+        print("Post-Fit covariance matrix loaded.")
 
     def get_number_of_parameters(self):
         if self.propagator is None:
@@ -441,15 +430,14 @@ class LikelihoodSampler:
         par_list_tnamed = self.fitter_root_file.Get("FitterEngine/postFit/parState_TNamed")
         if not par_list_tnamed:
             raise RuntimeError("Post-fit parameter values not found in the root file [searched in \"FitterEngine/postFit/parState_TNamed\"].")
-        par_list_json = GUNDAM.GenericToolbox.Json.readConfigJsonStr(par_list_tnamed.GetTitle())
-        self.propagator.getParametersManager().injectParameterValues(par_list_json, quietVerbose_=True)
+        self.propagator.getParametersManager().injectParameterValues(GUNDAM.JsonType(par_list_tnamed.GetTitle()))
         # Making sure eigendecomposed parameters get the conversion done
         for par_set in self.propagator.getParametersManager().getParameterSetsList():
             if par_set.isEnabled() and par_set.isEnableEigenDecomp():
                 par_set.propagateOriginalToEigen()
                 for par in par_set.getParameterList():
                     if par.isEnabled():
-                        if not par.isValueWithinBounds():
+                        if not par.isInDomain(par.getParameterValue()):   # = Parameter::isValueWithinBounds()
                             print(f"WARNING| Parameter {par.getFullTitle()} is out of bounds after eigendecomposition. Value: {par.getParameterValue()}.")
                             return -1,-1,0
         print("WARNING: Post-Fit parameter values injected as current parameter values!")
@@ -493,9 +481,8 @@ class LikelihoodSampler:
             return
         # Load data histograms from the root file
         # Loop through the DATA samples
-        sample_pair_list = self.likelihood_interface.getSamplePairList()
-        samples = [sample_pair.data for sample_pair in sample_pair_list] # List of data samples
-        sample_names = [sample_pair.data.getName() for sample_pair in sample_pair_list] # List of data sample names
+        samples = list(self.likelihood_interface.getDataPropagator().getSampleSet().getSampleList())   # the data side of the sample pairs, same order
+        sample_names = [sample.getName() for sample in samples]
         for sample_name, sample in zip(sample_names, samples):
             # Skip if the sample is not enabled
             if not sample.isEnabled():
@@ -562,10 +549,10 @@ class LikelihoodSampler:
 
     def compute_stat_likelihood(self):
         self.likelihood_interface.propagateAndEvalLikelihood()
-        return self.fitter.getLikelihoodInterface().getBuffer().statLikelihood
+        return self.likelihood_interface.getLastStatLikelihood()
     def compute_syst_likelihood(self):
         self.likelihood_interface.propagateAndEvalLikelihood()
-        return self.fitter.getLikelihoodInterface().getBuffer().penaltyLikelihood
+        return self.likelihood_interface.getLastPenaltyLikelihood()
 
 
     def throw_n_from_covariance(self, n, printout=False):
