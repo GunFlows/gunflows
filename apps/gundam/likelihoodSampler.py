@@ -15,7 +15,9 @@ import sys
 import time
 import math
 import os
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
+import io
+import numpy as np
 
 @contextmanager
 def pushd(path: str):
@@ -89,6 +91,8 @@ class LikelihoodSampler:
         else:
             seed = int(time.time() * 1000)  # Use current time in milliseconds
         ROOT.gRandom.SetSeed(seed)
+        self._rng = np.random.default_rng(seed)  # post-fit throws (throw_one_from_covariance)
+        self._throw_chol = None
         print(f"Random seed set to: {seed}")
 
         # If the input is a config file, with no Fitter output ROOT file, data HAS to be Asimov
@@ -156,11 +160,11 @@ class LikelihoodSampler:
             print(f" Parameter {par_name}  prior: {self.prior_parameter_values[i]:.3f}  bestfit: {self.postfit_parameter_values[i]:.3f}  limits: [{min_lim:.3f}, {max_lim:.3f}]  physical range: [{min_:.3f}, {max_:.3f}]")
 
 
-        # Reset the prior values to the postfit values
+        # The GUNDAM prior values are left as they are: -log L is the fit's own likelihood. (Earlier versions moved the priors to the
+        # best fit here, for GUNDAM's thrower; that changed the penalty of the non-eigen-decomposed sets, i.e. the likelihood itself.
+        # The post-fit throws are now drawn in numpy around the best fit, see throw_one_from_covariance.)
         if self.postfit_parameter_values is None:
             raise RuntimeError("Post-fit parameter values not loaded.")
-        self.reset_prior_values(self.postfit_parameter_values)
-        print("INFO: Prior values redefined as Best Fit values!")
         print("LikelihoodSampler initialized successfully.")
 
 
@@ -521,14 +525,32 @@ class LikelihoodSampler:
         print(self.likelihood_interface.getSampleBreakdownTable())
 
 
-    def throw_one_from_covariance(self, printout=False):
-        # the following throws parameters from the covariance matrix
-        weights = self.propagator.getParametersManager().throwParametersFromGlobalCovariance()
-        # the following propagates the parameters and computes the likelihood
-        self.likelihood_interface.propagateAndEvalLikelihood()
-        NLL_stat = self.fitter.getLikelihoodInterface().getBuffer().statLikelihood
-        NLL_syst = self.fitter.getLikelihoodInterface().getBuffer().penaltyLikelihood
-        parameter_values = self.get_current_parameter_values()
+    def throw_one_from_covariance(self, printout=False, max_tries=100000):
+        """One throw x = bestfit + L z from the post-fit covariance (L its Cholesky factor over the free parameters, z ~ N(0, I)),
+        redrawn while x is outside the parameters' domain. Returns (x, weights, chi2): weights[i] = z_i^2 (0 for parameters fixed in
+        the fit), so sum(weights) = z^T z = (x - bf)^T V^-1 (x - bf); chi2 = -2 log L at x with the fit's own priors (stat + penalty),
+        the same conventions as GUNDAM's custom thrower used before (which threw around the priors, hence the old prior reset)."""
+        if self._throw_chol is None:
+            V = np.asarray(self.postfit_covariance_matrix, dtype=np.float64)
+            free = np.flatnonzero(np.diag(V) > 0)
+            self._throw_chol = (free, np.linalg.cholesky(V[np.ix_(free, free)]))
+        free, L = self._throw_chol
+        bf = np.asarray(self.postfit_parameter_values, dtype=np.float64)
+        for _ in range(max_tries):
+            z = self._rng.standard_normal(len(free))
+            x = bf.copy()
+            x[free] += L @ z
+            with redirect_stdout(io.StringIO()):  # out-of-domain throws print an ERROR line each
+                NLL_tot, NLL_stat, NLL_syst = self.inject_params_and_compute_likelihood(x, extend_continue=False)
+            if NLL_tot != -1:
+                break
+        else:
+            raise RuntimeError(f"throw_one_from_covariance: no throw inside the domain in {max_tries} tries")
+        weights = np.zeros(len(bf))
+        weights[free] = z ** 2
+        parameter_values = [float(v) for v in x]
+        weights = [float(w) for w in weights]
+        NLL_stat, NLL_syst = 2 * NLL_stat, 2 * NLL_syst
         NLL_tot = NLL_stat + NLL_syst
 
         if printout:
@@ -551,8 +573,6 @@ class LikelihoodSampler:
             raise RuntimeError("The propagator object is not initialized.")
         if self.likelihood_interface is None:
             raise RuntimeError("The likelihood interface is not initialized.")
-        # Set custom thrower!
-        self.propagator.getParametersManager().setThrowerAsCustom()
         # Add a simple progress bar
 
 
