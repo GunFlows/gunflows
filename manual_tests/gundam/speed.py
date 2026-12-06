@@ -8,8 +8,8 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 
-from apps.gundam.likelihoodSampler import LikelihoodSampler
-from apps.gundam import pygundam_utils
+from gunflows.backends.gundam.likelihoodSampler import LikelihoodSampler
+from gunflows.backends.gundam import pygundam_utils
 
 os.chdir(os.environ.get("CONFIG_FOLDER") )
 

@@ -8,8 +8,8 @@ import numpy as np
 import matplotlib.pyplot as plt
 import math
 
-from apps.gundam.likelihoodSampler import LikelihoodSampler
-from apps.gundam import pygundam_utils
+from gunflows.backends.gundam.likelihoodSampler import LikelihoodSampler
+from gunflows.backends.gundam import pygundam_utils
 
 
 # --- uniform "paper" plotting style (mirrors make_paper_plots.py) ------------

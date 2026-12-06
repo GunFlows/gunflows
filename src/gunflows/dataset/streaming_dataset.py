@@ -171,7 +171,7 @@ class StreamingDataset(BaseSystematicDataset):
                 raise ValueError(
                     "sampler_target must be provided when with_sampler=True "
                     "(dotted path to a likelihood-sampler class, e.g. "
-                    "apps.gundam.likelihoodSampler.LikelihoodSampler)"
+                    "gunflows.backends.gundam.LikelihoodSampler)"
                 )
             self._start_sampler(
                 nf_ckpt=nf_ckpt,

@@ -10,7 +10,7 @@ Interface NFSamplerProcess expects from a likelihood-sampler backend.
 This is a structural (duck-typed) contract, not a base class to inherit
 from: any object with this shape works, resolved at runtime from a dotted
 path (see NFSamplerProcess.sampler_target) so src/gunflows never imports a
-concrete backend by name. apps.gundam.likelihoodSampler.LikelihoodSampler is
+concrete backend by name. gunflows.backends.gundam.LikelihoodSampler is
 the GUNDAM/ROOT implementation; swapping likelihoods means writing a new
 class with this shape and pointing sampler_target at it.
 """

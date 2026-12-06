@@ -49,7 +49,7 @@ Repository = "https://github.com/GunFlows/gunflows"
 Issues = "https://github.com/GunFlows/gunflows/issues"
 
 [tool.ruff]
-extend-exclude = ["apps/gundam", "manual_tests"]
+extend-exclude = ["src/gunflows/backends/gundam", "manual_tests"]
 
 [tool.ruff.lint]
 extend-ignore = ["E401", "E402", "E701", "E702"]
@@ -57,3 +57,6 @@ extend-ignore = ["E401", "E402", "E701", "E702"]
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["gunflows*"]
+
+[tool.setuptools.package-data]
+gunflows = ["configs/*.yaml", "configs/*/*.yaml"]   # the Hydra configs of gunflows.apps

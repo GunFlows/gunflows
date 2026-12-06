@@ -4,9 +4,9 @@ Train and sample conditional normalizing flows for high-dimensional likelihoods.
 
 `gunflows` is `pip install`-able and has **no dependency on GUNDAM or ROOT**. The
 likelihood a flow is trained against is resolved at runtime from a dotted path
-(`sampler_target`, e.g. `apps.gundam.likelihoodSampler.LikelihoodSampler`), so the
+(`sampler_target`, e.g. `gunflows.backends.gundam.LikelihoodSampler`), so the
 core library never imports a concrete backend. GUNDAM/ROOT is one such backend,
-used for the physics analyses this repo was built for; `apps/toyllh` is a second,
+used for the physics analyses this repo was built for; `gunflows.backends.toy` is a second,
 GUNDAM-free backend that exists purely to demonstrate (and test) that gunflows
 works against any likelihood implementing the same small interface.
 
@@ -22,8 +22,8 @@ the core library or the toy-likelihood demo.
 
 To run against GUNDAM instead, you additionally need a GUNDAM/ROOT environment
 (see `env/` for the Apptainer image used on the cluster, and `setup_scripts/`
-for baobab-specific install helpers) — `apps/gundam` is the only place in the
-codebase that imports GUNDAM/ROOT directly.
+for baobab-specific install helpers) — `gunflows.backends.gundam` is the only place in the
+codebase that imports GUNDAM/ROOT, and only when it is used.
 
 ## Quickstart
 
@@ -40,7 +40,7 @@ from gunflows.losses.importance_losses import kl_symmetric
 dataset = StreamingDataset(
     phase_space_dim=list(range(50, 60)),
     with_sampler=True,
-    sampler_target="apps.toyllh.likelihood.ToyLLH",
+    sampler_target="gunflows.backends.toy.ToyLLH",
     llh_config="toy",
 )
 base = build_base(dataset.ndim)
@@ -49,18 +49,17 @@ flows = build_flow_layers(nflows=8, dim_spline=10, hidden=128, nlayers=1, nbins=
 model = build_model(base, flows, dataset, device="cpu")
 ```
 
-Or use the Hydra CLI entry points directly from a repo checkout:
+Or use the Hydra CLI entry points:
 
 ```bash
-python -m apps.train experiment=toy_llh                 # train
-python -m apps.sample experiment=toy_llh ...             # sample from a checkpoint
-python -m apps.mcmc likelihood.sampler_target=apps.toyllh.likelihood.ToyLLH ...
+python -m gunflows.apps.train experiment=toy_llh        # train
+python -m gunflows.apps.sample experiment=toy_llh ...    # sample from a checkpoint
+python -m gunflows.apps.mcmc likelihood.sampler_target=gunflows.backends.toy.ToyLLH ...
 ```
 
-`apps/` (the CLI entry points, Hydra configs, and the two likelihood backends)
-is not part of the pip package — it's meant to be run from a repo checkout,
-importing the installed `gunflows` library. This mirrors how you'd plug in your
-own likelihood: write a class matching
+The CLI entry points (`gunflows.apps`), their Hydra configs (`gunflows.configs`) and the
+two likelihood backends (`gunflows.backends`) are part of the pip package. To plug in your
+own likelihood, write a class matching
 `gunflows.likelihood_sampler.base.LikelihoodSamplerProtocol` and point
 `sampler_target` at it.
 
@@ -96,8 +95,8 @@ importing it by name (see `gunflows.likelihood_sampler.base`):
 - `postfit_parameter_values`, `postfit_covariance_matrix` — used as the reference
   point/covariance for the initial Gaussian proposal and for standardization
 
-`apps/toyllh/likelihood.py` is the minimal reference implementation of this
-interface; `apps/gundam/likelihoodSampler.py` is the GUNDAM/ROOT one.
+`gunflows/backends/toy/likelihood.py` is the minimal reference implementation of this
+interface; `gunflows/backends/gundam/likelihoodSampler.py` is the GUNDAM/ROOT one.
 
 ## Tests
 

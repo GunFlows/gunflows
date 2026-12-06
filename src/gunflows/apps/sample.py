@@ -146,7 +146,7 @@ def main(cfg: DictConfig) -> None:
 
     weights = None
     if getattr(cfg, "reweight", None) and cfg.reweight.enabled:
-        from apps.gundam.likelihoodSampler import LikelihoodSampler
+        from gunflows.backends.gundam import LikelihoodSampler
 
         lh_cfg = cfg.reweight.likelihood
         cwd = lh_cfg.get("cwd", None)

@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(REPO_ROOT / "src"))
 sys.path.append(str(REPO_ROOT))
 
-from apps.gundam.likelihoodSampler import LikelihoodSampler
+from gunflows.backends.gundam.likelihoodSampler import LikelihoodSampler
 
 
 def parse_cli() -> argparse.Namespace:

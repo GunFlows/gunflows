@@ -3,7 +3,7 @@ defaults:
   - _self_
 
 likelihood:
-  sampler_target: apps.gundam.likelihoodSampler.LikelihoodSampler
+  sampler_target: gunflows.backends.gundam.LikelihoodSampler
   config: /workspace/config/Config100p10_noDet/gundamFitter_configToyOA_100plus10_noDet.root
   overrides: []
   threads_per_chain: 4

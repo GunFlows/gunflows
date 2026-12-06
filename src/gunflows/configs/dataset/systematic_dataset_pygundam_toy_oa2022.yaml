@@ -10,7 +10,7 @@ starting_folder: /workspace/config/GundamInputOA2021/oa2022_toy
 # batch_index: null
 
 with_sampler: true
-sampler_target: apps.gundam.likelihoodSampler.LikelihoodSampler
+sampler_target: gunflows.backends.gundam.LikelihoodSampler
 nf_ckpt: null
 data_dir: ${hydra:runtime.output_dir}/generated_samples
 gen_batch_size: 10000

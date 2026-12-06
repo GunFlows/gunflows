@@ -16,7 +16,7 @@ GUNDAM configs' naming convention):
     parameter, i.e. a Gaussian perturbed by a small skewness
 
 To point gunflows at this instead of GUNDAM, set (in a dataset config):
-    sampler_target: apps.toyllh.likelihood.ToyLLH
+    sampler_target: gunflows.backends.toy.ToyLLH
     llh_config: toy        # unused, but a truthy value is required
 """
 from __future__ import annotations
