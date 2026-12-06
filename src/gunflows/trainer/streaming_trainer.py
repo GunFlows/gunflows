@@ -122,6 +122,8 @@ class StreamingTrainer(BaseTrainer):
     def _checkpoint(self, best: bool = False) -> None:
         tag = "best" if best else "last"
         torch.save(self.model.state_dict(), self.ckpt_dir / f"{tag}_model.pth")
+        if not best:   # the optimizer's moments, so a continuation (trainer.init_weights=.../last_model.pth) resumes them
+            torch.save(self.optimizer.state_dict(), self.ckpt_dir / "last_optim.pth")
 
     def _save_full_model_for_sampling(self, epoch: int, use_best: bool) -> Path:
         base = self.ckpt_dir / f"sampler_epoch{epoch:05d}"

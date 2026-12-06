@@ -30,3 +30,4 @@ use_best_for_sampling: false
 sample_chunk_size: 200
 save_full_nf: true
 stage_log_csv: ${hydra:runtime.output_dir}/stage_log.csv
+init_weights: null           # continue from these weights (a last_model.pth also brings its last_optim.pth)

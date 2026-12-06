@@ -323,7 +323,7 @@ class StreamingDataset(BaseSystematicDataset):
                     pass
                 self._seen_paths.discard(os.path.realpath(path))
                 continue
-            is_starting = (os.path.realpath(path) in self._starting_paths)
+            is_starting = (os.path.realpath(path) in self._starting_paths) and "logq_is_physical" not in ld.files   # a continuation's starting batches are flow draws: keep their log q
 
             data_phys = torch.tensor(ld["data"], dtype=torch.float32)
             log_p_phys = torch.tensor(ld["log_p"], dtype=torch.float32)

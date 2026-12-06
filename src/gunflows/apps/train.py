@@ -72,8 +72,15 @@ def main(cfg: DictConfig) -> None:
         device=cfg.trainer.device,
     ).to(cfg.trainer.device)
     print(f"Model built with {len(flows)} flow layers.")
+    init = cfg.trainer.get("init_weights")   # continuation of an earlier training block: its weights ...
+    if init:
+        model.load_state_dict(torch.load(str(init), map_location=cfg.trainer.device)); print("weights from", init)
 
     optimizer = instantiate(cfg.optim, params=model.parameters())
+    opt0 = os.path.join(os.path.dirname(str(init or "")), "last_optim.pth")   # ... and, from a last_model.pth, the optimizer's moments
+    if init and str(init).endswith("last_model.pth") and os.path.isfile(opt0):
+        optimizer.load_state_dict(torch.load(opt0, map_location=cfg.trainer.device, weights_only=False)); print("optimizer state from", opt0)
+        for g in optimizer.param_groups: g["lr"] = cfg.optim.lr   # the block's own learning rate, not the previous block's saved one
     scheduler = instantiate(cfg.scheduler, optimizer=optimizer) if "scheduler" in cfg else None
 
     trainer = instantiate(
