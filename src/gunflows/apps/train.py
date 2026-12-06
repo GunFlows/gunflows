@@ -10,10 +10,14 @@
 # =============================================================================
 from __future__ import annotations
 
+import json
+import os
+
 import hydra
 import torch
 from omegaconf import DictConfig, OmegaConf
 from hydra.utils import instantiate
+from hydra.core.hydra_config import HydraConfig
 
 from gunflows.utils.build_flow import build_base, build_flow_layers, build_model
 
@@ -31,6 +35,11 @@ def main(cfg: DictConfig) -> None:
         cfg = cfg.experiment
 
     torch.manual_seed(cfg.seed if "seed" in cfg else 42)
+
+    # the bounded-coordinate list, also as the file the scale study wrote next to each training
+    run_dir = HydraConfig.get().runtime.output_dir
+    with open(os.path.join(run_dir, "reparam.json"), "w") as f:
+        json.dump([list(r) for r in (cfg.dataset.get("reparam") or [])], f)
 
     dataset = instantiate(cfg.dataset)
     mode = "files" if (hasattr(cfg, "data") and cfg.data.get("starting_folder", None)) else "sampler"

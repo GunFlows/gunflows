@@ -128,6 +128,10 @@ class StreamingDataset(BaseSystematicDataset):
         mean_shift=True,                   # include the second (mean-weight) shift
         plot_every=10,                      # only render grid plots every Nth refresh (rendering is the slow part, not the merge)
         keep_last_n_batches_per_worker=5,   # each worker deletes its own older batch npz files beyond this, regardless of whether the dataset ever consumed them
+        reparam=None,                       # bounded parameters [[index, lower, upper], ...] (upper null: one-sided): the flow works in logit/log coordinates
+        start_gaussian=None,                # npz with mean, cov: the workers' starting Gaussian and the flow's standardisation (default: the backend's best fit and post-fit covariance)
+        sampler_device="cpu",               # "cuda": the workers draw from the flow on the GPU
+        llh_kwargs=None,                    # extra arguments for the likelihood backend, e.g. {gpu: true}
     ):
         super().__init__()
         self.phase_space_dim = list(phase_space_dim)
@@ -190,6 +194,10 @@ class StreamingDataset(BaseSystematicDataset):
                 num_samplers=self.num_samplers,
                 sampler_modes=list(sampler_modes) if sampler_modes else ["auto"],
                 keep_last_n_batches=keep_last_n_batches_per_worker,
+                reparam=reparam,
+                start_gaussian=start_gaussian,
+                sampler_device=sampler_device,
+                llh_kwargs=dict(llh_kwargs or {}),
             )
             if not starting_folder:
                 if self.save_dir is not None:
@@ -472,7 +480,7 @@ class StreamingDataset(BaseSystematicDataset):
                     latest_titles, min(10,len(self.phase_space_dim)), self.out_dir, self.phase_space_dim, "latest_unweighted", self.stage,
                 )
 
-    def _start_sampler(self, nf_ckpt, n_points, llh_config, llh_overrides, llh_cwd, sampler_target, seed, queue_size, save_dir=None, write_every=None, threads=6, data_is_asimov=True, model_cfg=None, num_samplers=1, sampler_modes=("auto",), keep_last_n_batches=5):
+    def _start_sampler(self, nf_ckpt, n_points, llh_config, llh_overrides, llh_cwd, sampler_target, seed, queue_size, save_dir=None, write_every=None, threads=6, data_is_asimov=True, model_cfg=None, num_samplers=1, sampler_modes=("auto",), keep_last_n_batches=5, reparam=None, start_gaussian=None, sampler_device="cpu", llh_kwargs=None):
         self._data_q = mp.Queue(maxsize=queue_size)
         self._stop_evt = mp.Event()
         self._gen_procs = []
@@ -500,6 +508,10 @@ class StreamingDataset(BaseSystematicDataset):
                 worker_id=i,
                 sampler_mode=worker_mode,
                 keep_last_n_batches=keep_last_n_batches,
+                reparam=reparam,
+                start_gaussian=start_gaussian,
+                sampler_device=sampler_device,
+                llh_kwargs=llh_kwargs,
             )
             p.start()
             self._gen_procs.append(p)

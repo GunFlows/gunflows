@@ -24,3 +24,9 @@ timeout: 300.0
 plot_grid: true
 plot_every: 5
 out_dir: ${hydra:runtime.output_dir}/plots
+
+# scale-study settings (defaults: off)
+reparam: []               # bounded parameters [[index, lower, upper], ...], upper null = one-sided: the flow works in logit/log coordinates
+start_gaussian: null      # npz with mean, cov (e.g. <run>/inputs/init/mix.npz): the workers' starting Gaussian and the flow's standardisation
+sampler_device: cpu       # cuda: the workers draw from the flow on the GPU
+llh_kwargs: {}            # extra likelihood-backend arguments, e.g. {gpu: true} (GUNDAM cache manager on the GPU)
