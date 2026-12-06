@@ -106,6 +106,10 @@ def _diag_plot(
     y1 = -log_nf.squeeze(1).detach().cpu().numpy()
     if np.isnan(y1).all():
         y1 = x1
+    keep = np.isfinite(x1) & np.isfinite(y1)   # a few non-finite flow values must not crash the diagnostic plot
+    if not keep.all():
+        print(f"[diag] {int((~keep).sum())} non-finite values of {len(keep)} dropped from the plot")
+        x1, y1 = x1[keep], y1[keep]
     med = np.median(x1)
     spread = max(np.quantile(np.abs(x1 - med), 0.99), np.quantile(np.abs(y1 - med), 0.99))
     spread = max(spread, 1e-6)
@@ -133,7 +137,7 @@ def _diag_plot(
     log_pq = (log_p.squeeze(1) - log_nf.squeeze(1)).detach().cpu().numpy()
     if np.isnan(log_pq).any():
         print(f"Warning: NaN values found in log_pq at stage {stage}. Replacing with 0.")
-    log_pq[np.isnan(log_pq)] = 0
+    log_pq[~np.isfinite(log_pq)] = 0
     w_spread = max(np.quantile(np.abs(log_pq), 0.99), 1e-6)
     fig, ax = plt.subplots(figsize=(8, 6))
     ax.hist(log_pq, bins=50, density=True, alpha=0.7, range=(-w_spread, w_spread), label="log(p) - log(NF)")
