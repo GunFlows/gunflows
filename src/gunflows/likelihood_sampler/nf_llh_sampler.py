@@ -418,7 +418,9 @@ class NFSamplerProcess(mp.Process):
             cov_t  = torch.as_tensor(cov_ref)
             mean_t = torch.as_tensor(mean_ref)
             L_phys = torch.linalg.cholesky(cov_t)
-            logdet_cov = 2.0 * torch.log(torch.diag(L_phys)).sum()
+            std_t = torch.sqrt(torch.diag(cov_t))
+            Dinv = torch.diag(1.0 / std_t)   # the flow's log q lives in the standardised space: so does this one (as the scale study)
+            logdet_covstd = 2.0 * torch.log(torch.diag(torch.linalg.cholesky(Dinv @ cov_t @ Dinv))).sum()
             const = cov_t.shape[0] * np.log(2.0 * np.pi)
 
             use_nf = bool(self.nf_ckpt) and os.path.isfile(self.nf_ckpt)
@@ -449,7 +451,7 @@ class NFSamplerProcess(mp.Process):
                     diff = (x_phys - mean_t).T
                     y = torch.linalg.solve_triangular(L_phys, diff, upper=False)
                     quad = (y * y).sum(dim=0)
-                    log_q = (0.5 * (quad + const + logdet_cov)).cpu().numpy().astype(np.float32)
+                    log_q = (0.5 * (quad + const + logdet_covstd)).cpu().numpy().astype(np.float32)
                     return x_phys, log_q
 
             while not self.stop_evt.is_set():
