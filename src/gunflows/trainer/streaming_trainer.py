@@ -96,6 +96,12 @@ class StreamingTrainer(BaseTrainer):
         loss = self.loss_train(self.model, self.dataset, idx, self.dataset.stage, **self.loss_kwargs, return_extra=False)
         self.optimizer.zero_grad(set_to_none=True)
         loss.backward()
+        if not all(torch.isfinite(q.grad).all() for q in self.model.parameters() if q.grad is not None):   # one non-finite step would make every weight NaN
+            self.skipped_steps = getattr(self, "skipped_steps", 0) + 1; print(f"[guard] non-finite gradient, step skipped ({self.skipped_steps} so far)")
+            if self.skipped_steps <= 5:   # record what went non-finite, for diagnosis
+                bad = [n for n, q in self.model.named_parameters() if q.grad is not None and not torch.isfinite(q.grad).all()]
+                print(f"[guard] loss {loss.item()}, {len(bad)} parameter tensors hit, first: {bad[:4]}"); np.save(f"{self.ckpt_dir}/guard_idx_{self.skipped_steps}.npy", idx)
+            return
         self.optimizer.step()
         if self.scheduler is not None:
             self.scheduler.step()
