@@ -46,6 +46,40 @@ def build_flow_layers(
     ]
 
 
+def build_model_from_meta(meta: dict, phase_space_dim, mean, cov, n_modes: int | None = None):
+    """The flow described by a sampler checkpoint's .json (the model configuration), around the standardisation (mean, cov) it
+    was trained with, on the CPU; its weights come from the checkpoint (load_state_dict). n_modes: number of components of a
+    mixture base (from the checkpoint's q0.mu), None for the standard normal base. Used by the sampler workers and the inference."""
+    total_dim = int(meta["total_dim"])
+    dim_spline = int(meta["dim_spline"])
+    base = build_base(total_dim, n_modes=n_modes)   # mixture base: its shape from the checkpoint, its values loaded with it
+    tail_bounds = torch.ones(dim_spline) * float(meta["tail_bound"])
+    flows = build_flow_layers(int(meta["nflows"]), dim_spline, int(meta["hidden"]), int(meta["nlayers"]), int(meta["nbins"]),
+                              tail_bounds, n_context=(total_dim - dim_spline))
+
+    cov_t = torch.as_tensor(cov, dtype=torch.float32)
+    mean_t = torch.as_tensor(mean, dtype=torch.float32)
+    std_t = torch.sqrt(torch.diag(cov_t))
+    Dinv = torch.diag(1.0 / std_t)
+    S = Dinv @ cov_t @ Dinv
+    chol = torch.linalg.cholesky(S + 1e-6 * torch.eye(S.shape[0], dtype=S.dtype))
+
+    class TargetShim: pass
+    t = TargetShim()
+    t.list_dim_conditionnal = [i for i in range(total_dim) if i not in phase_space_dim]
+    t.phase_space_dim = phase_space_dim
+    t.cholesky = chol
+    t.std_per_dim = std_t
+    t.mean = mean_t
+    t.cov = S
+    t.true_cov = S
+
+    # Built on the CPU, to avoid temporary GPU allocations (many sampler processes)
+    return build_model(base, flows, t, bool(meta.get("context_transform", True)), bool(meta.get("freeze_covflow", True)),
+                       int(meta.get("n_context_flows", 12)), int(meta.get("n_hidden_layers", 2)), int(meta.get("hidden_dim", 64)),
+                       device=torch.device("cpu"))
+
+
 def build_model(
     base,
     flows,

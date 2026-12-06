@@ -234,47 +234,8 @@ class NFSamplerProcess(mp.Process):
         return nll if nll == -1 else float(nll) - float(self._rp.log_jac(x))
 
     def _build_model_from_meta(self, meta: dict, n_modes: int | None = None):
-        mod = importlib.import_module("gunflows.utils.build_flow")
-        build_base = getattr(mod, "build_base")
-        build_flow_layers = getattr(mod, "build_flow_layers")
-        build_model = getattr(mod, "build_model")
-        total_dim   = int(meta["total_dim"])
-        dim_spline  = int(meta["dim_spline"])
-        nflows      = int(meta["nflows"])
-        hidden      = int(meta["hidden"])
-        nlayers     = int(meta["nlayers"])
-        nbins       = int(meta["nbins"])
-        tail_bound  = float(meta["tail_bound"])
-        ctx_tr      = bool(meta.get("context_transform", True))
-        freeze_cf   = bool(meta.get("freeze_covflow", True))
-        n_ctx_flows = int(meta.get("n_context_flows", 12))
-        n_hidden    = int(meta.get("n_hidden_layers", 2))
-        hidden_dim  = int(meta.get("hidden_dim", 64))
-
-        base = build_base(total_dim, n_modes=n_modes)   # mixture base: its shape from the checkpoint, its values loaded with it
-        tail_bounds = torch.ones(dim_spline) * tail_bound
-        flows = build_flow_layers(nflows, dim_spline, hidden, nlayers, nbins, tail_bounds, n_context=(total_dim - dim_spline))
-
-        cov_t  = torch.as_tensor(self._cov_ref,  dtype=torch.float32)
-        mean_t = torch.as_tensor(self._mean_ref, dtype=torch.float32)
-        std_t  = torch.sqrt(torch.diag(cov_t))
-        Dinv = torch.diag(1.0 / std_t)
-        S = Dinv @ cov_t @ Dinv
-        chol = torch.linalg.cholesky(S + 1e-6 * torch.eye(S.shape[0], dtype=S.dtype))
-
-        class TargetShim: pass
-        t = TargetShim()
-        t.list_dim_conditionnal = [i for i in range(total_dim) if i not in self.phase_space_dim]
-        t.phase_space_dim = self.phase_space_dim
-        t.cholesky = chol
-        t.std_per_dim = std_t
-        t.mean = mean_t
-        t.cov = S
-        t.true_cov = S
-
-        # Force model construction on CPU here to avoid temporary GPU allocations
-        # that can cause OOM when many sampler processes are created.
-        return build_model(base, flows, t, ctx_tr, freeze_cf, n_ctx_flows, n_hidden, hidden_dim, device=torch.device("cpu"))
+        from gunflows.utils.build_flow import build_model_from_meta
+        return build_model_from_meta(meta, self.phase_space_dim, self._mean_ref, self._cov_ref, n_modes=n_modes)
 
     def _resolve_callable(self, target: str):
         try:
