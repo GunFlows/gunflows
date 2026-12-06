@@ -138,7 +138,7 @@ class StreamingTrainer(BaseTrainer):
         return base.with_suffix(".pt")
 
     def _prune_old_sampler_ckpts(self) -> None:
-        ckpts = sorted(self.ckpt_dir.glob("sampler_epoch*.pt"))
+        ckpts = sorted(self.ckpt_dir.glob("sampler_epoch*.pt"), key=lambda p: int(p.stem.removeprefix("sampler_epoch")))
         for old in ckpts[:-self.keep_last_n_sampler_ckpts] if self.keep_last_n_sampler_ckpts > 0 else []:
             old.unlink(missing_ok=True)
             old.with_suffix(".json").unlink(missing_ok=True)
