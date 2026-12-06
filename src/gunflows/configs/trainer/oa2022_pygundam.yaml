@@ -30,4 +30,6 @@ use_best_for_sampling: false
 sample_chunk_size: 200
 save_full_nf: true
 stage_log_csv: ${hydra:runtime.output_dir}/stage_log.csv
+keep_last_n_sampler_ckpts: 2
+keep_sampler_ckpt_every: 0   # also keep the sampler checkpoints of every N-th epoch (0: none)
 init_weights: null           # continue from these weights (a last_model.pth also brings its last_optim.pth)

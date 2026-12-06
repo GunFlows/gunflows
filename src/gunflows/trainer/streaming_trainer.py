@@ -44,6 +44,7 @@ class StreamingTrainer(BaseTrainer):
         self.sample_chunk_size     = int(tcfg.get("sample_chunk_size", 0))
         self.save_full_nf          = bool(tcfg.get("save_full_nf", True))
         self.keep_last_n_sampler_ckpts = int(tcfg.get("keep_last_n_sampler_ckpts", 2))
+        self.keep_sampler_ckpt_every = int(tcfg.get("keep_sampler_ckpt_every", 0))   # also keep these milestones (0: none)
         self.refresh_every = int(tcfg.get("refresh_every", 1))
         self.stage_log_csv         = Path(tcfg.get("stage_log_csv")) if "stage_log_csv" in tcfg else None
         if self.stage_log_csv and not self.stage_log_csv.exists():
@@ -142,6 +143,9 @@ class StreamingTrainer(BaseTrainer):
     def _prune_old_sampler_ckpts(self) -> None:
         ckpts = sorted(self.ckpt_dir.glob("sampler_epoch*.pt"), key=lambda p: int(p.stem.removeprefix("sampler_epoch")))
         for old in ckpts[:-self.keep_last_n_sampler_ckpts] if self.keep_last_n_sampler_ckpts > 0 else []:
+            e = int(old.stem.removeprefix("sampler_epoch"))
+            if self.keep_sampler_ckpt_every > 0 and e % self.keep_sampler_ckpt_every in (0, 1):   # a continued block saves at k*every + 1
+                continue
             old.unlink(missing_ok=True)
             old.with_suffix(".json").unlink(missing_ok=True)
 
