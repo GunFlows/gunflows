@@ -28,7 +28,7 @@ configs/dataset/*
 configs/experiment/*
 !configs/experiment/oa2022_pygundam_data.yaml
 !configs/experiment/oa2022_pygundam_toy.yaml
-!configs/experiment/paper_fakedata_top1.yaml
+!src/gunflows/configs/experiment/paper_fakedata_top1.yaml
 !configs/experiment/toy_llh.yaml
 
 configs/model/*
@@ -36,7 +36,7 @@ configs/model/*
 !configs/model/model_toyOA_100p10.yaml
 !configs/model/model_toy_llh.yaml
 
-!configs/experiment/paper_fakedata_top1.yaml
+!src/gunflows/configs/experiment/paper_fakedata_top1.yaml
 
 src/gunflows.egg-info/
 build/

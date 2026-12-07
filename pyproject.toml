@@ -33,6 +33,9 @@ dependencies = [
     "normflows==1.7.3",   # exact: tested bit-identical to the fork it replaces (c6616b1)
 ]
 
+[project.scripts]
+gunFlowsTrainer = "gunflows.apps.flow_trainer:main"   # fit -> starting set -> training -> check, in one run folder
+
 [project.optional-dependencies]
 dev = [
     "build",

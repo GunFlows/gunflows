@@ -392,6 +392,23 @@ class LikelihoodSampler:
         self.postfit_covariance_matrix = postfit_covariance_matrix
         print("Post-Fit covariance matrix loaded.")
 
+    def read_fit_result(self, fit_file):
+        """Best fit, post-fit covariance and convergence flag of another fit of the same likelihood (a gundamFitter output file,
+        e.g. from other starting values), read with this sampler's propagator; this sampler's own fit is left as it was."""
+        own = self.fitter_root_file, self.postfit_parameter_values, self.postfit_covariance_matrix
+        try:
+            self.fitter_root_file = ROOT.TFile(fit_file, "READ")
+            stats = self.fitter_root_file.Get("FitterEngine/postFit/bestFitStats"); stats.GetEntry(0)
+            converged = bool(stats.GetLeaf("fitConverged").GetValue())
+            self._load_bestfit_parameter_values_()
+            if converged:   # Hesse is skipped when the minimizer did not converge
+                self.load_postfit_covariance_in_propagator()
+            return self.postfit_parameter_values, (self.postfit_covariance_matrix if converged else None), converged
+        finally:
+            self.fitter_root_file.Close()
+            self.fitter_root_file, self.postfit_parameter_values, self.postfit_covariance_matrix = own
+            self.inject_parameter_values(own[1])
+
     def get_number_of_parameters(self):
         if self.propagator is None:
             raise RuntimeError("The propagator object is not initialized.")
