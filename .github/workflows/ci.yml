@@ -6,6 +6,8 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+  schedule:
+    - cron: "0 3 * * *"   # nightly: the job gundam against GUNDAM's latest commit
 
 jobs:
   test:
@@ -58,6 +60,57 @@ jobs:
           nll = [llh.inject_params_and_compute_likelihood(list(t))[0] for t in theta]
           print(flow.checkpoint, check_report(theta, log_q, nll))
           EOF
+
+  gundam:
+    name: GUNDAM fit, flow training and check
+    if: github.event_name != 'push'   # pull requests, nightly, by hand
+    runs-on: ubuntu-latest
+    container: nadrino/gundam-ci-base:v1.0.0   # GUNDAM's own CI image: ROOT, pybind11, uproot in its Python
+    env:
+      GUNDAM_REPO: https://github.com/gundam-organization/gundam.git
+      GUNDAM_REF: feature/gunflowsInterface   # needs its getParameterLimits and getPhysicalLimits commit (6740149f); main once it is merged
+      GUNDAM_INSTALL: /opt/gundam
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: GUNDAM commit
+        id: gundam
+        run: echo "sha=$(git ls-remote $GUNDAM_REPO $GUNDAM_REF | head -1 | cut -f1)" >> $GITHUB_OUTPUT
+
+      - name: Cache the GUNDAM build
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.GUNDAM_INSTALL }}
+          key: gundam-${{ steps.gundam.outputs.sha }}-ci-base-v1.0.0
+
+      - name: Build GUNDAM with its Python interface (as GUNDAM's docker/Dockerfile)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch $GUNDAM_REF --recurse-submodules --shallow-submodules $GUNDAM_REPO $RUNNER_TEMP/gundam
+          mkdir $RUNNER_TEMP/gundam_build && cd $RUNNER_TEMP/gundam_build
+          cmake -D CMAKE_INSTALL_PREFIX=$GUNDAM_INSTALL \
+            -D WITH_PYTHON_INTERFACE=ON -D WITH_PYTHON_TEST_VENV=OFF \
+            -D GUNDAM_PYTHON_VERSIONS=$VIRTUAL_ENV/bin/python \
+            -D FETCHCONTENT_FULLY_DISCONNECTED=ON \
+            -D pybind11_DIR="$(python -m pybind11 --cmakedir)" \
+            $RUNNER_TEMP/gundam
+          cmake --build . --parallel 4 --target install
+
+      - name: Install package (torch for CPU)
+        run: |
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e ".[dev]"
+          echo "$GUNDAM_INSTALL/bin" >> $GITHUB_PATH
+          echo "LD_LIBRARY_PATH=$GUNDAM_INSTALL/lib:$LD_LIBRARY_PATH" >> $GITHUB_ENV
+          echo "PYTHONPATH=$GUNDAM_INSTALL/lib:$PYTHONPATH" >> $GITHUB_ENV
+
+      - name: gunFlowsTrainer on a tiny GUNDAM likelihood
+        run: |
+          python -c "import GUNDAM; print(GUNDAM.__file__)" && command -v gundamFitter gunFlowsTrainer   # the test skips without them
+          python -m pytest -v -s tests/test_gundam_tiny.py
 
   build:
     name: Build package
