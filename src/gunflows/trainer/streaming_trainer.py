@@ -44,6 +44,7 @@ class StreamingTrainer(BaseTrainer):
         self.sample_chunk_size     = int(tcfg.get("sample_chunk_size", 0))
         self.save_full_nf          = bool(tcfg.get("save_full_nf", True))
         self.keep_last_n_sampler_ckpts = int(tcfg.get("keep_last_n_sampler_ckpts", 2))
+        self.keep_sampler_ckpt_every = int(tcfg.get("keep_sampler_ckpt_every", 0))   # also keep these milestones (0: none)
         self.refresh_every = int(tcfg.get("refresh_every", 1))
         self.stage_log_csv         = Path(tcfg.get("stage_log_csv")) if "stage_log_csv" in tcfg else None
         if self.stage_log_csv and not self.stage_log_csv.exists():
@@ -95,6 +96,12 @@ class StreamingTrainer(BaseTrainer):
         loss = self.loss_train(self.model, self.dataset, idx, self.dataset.stage, **self.loss_kwargs, return_extra=False)
         self.optimizer.zero_grad(set_to_none=True)
         loss.backward()
+        if not all(torch.isfinite(q.grad).all() for q in self.model.parameters() if q.grad is not None):   # one non-finite step would make every weight NaN
+            self.skipped_steps = getattr(self, "skipped_steps", 0) + 1; print(f"[guard] non-finite gradient, step skipped ({self.skipped_steps} so far)")
+            if self.skipped_steps <= 5:   # record what went non-finite, for diagnosis
+                bad = [n for n, q in self.model.named_parameters() if q.grad is not None and not torch.isfinite(q.grad).all()]
+                print(f"[guard] loss {loss.item()}, {len(bad)} parameter tensors hit, first: {bad[:4]}"); np.save(f"{self.ckpt_dir}/guard_idx_{self.skipped_steps}.npy", idx)
+            return
         self.optimizer.step()
         if self.scheduler is not None:
             self.scheduler.step()
@@ -122,6 +129,8 @@ class StreamingTrainer(BaseTrainer):
     def _checkpoint(self, best: bool = False) -> None:
         tag = "best" if best else "last"
         torch.save(self.model.state_dict(), self.ckpt_dir / f"{tag}_model.pth")
+        if not best:   # the optimizer's moments, so a continuation (trainer.init_weights=.../last_model.pth) resumes them
+            torch.save(self.optimizer.state_dict(), self.ckpt_dir / "last_optim.pth")
 
     def _save_full_model_for_sampling(self, epoch: int, use_best: bool) -> Path:
         base = self.ckpt_dir / f"sampler_epoch{epoch:05d}"
@@ -138,8 +147,11 @@ class StreamingTrainer(BaseTrainer):
         return base.with_suffix(".pt")
 
     def _prune_old_sampler_ckpts(self) -> None:
-        ckpts = sorted(self.ckpt_dir.glob("sampler_epoch*.pt"))
+        ckpts = sorted(self.ckpt_dir.glob("sampler_epoch*.pt"), key=lambda p: int(p.stem.removeprefix("sampler_epoch")))
         for old in ckpts[:-self.keep_last_n_sampler_ckpts] if self.keep_last_n_sampler_ckpts > 0 else []:
+            e = int(old.stem.removeprefix("sampler_epoch"))
+            if self.keep_sampler_ckpt_every > 0 and e % self.keep_sampler_ckpt_every in (0, 1):   # a continued block saves at k*every + 1
+                continue
             old.unlink(missing_ok=True)
             old.with_suffix(".json").unlink(missing_ok=True)
 
@@ -156,7 +168,7 @@ class StreamingTrainer(BaseTrainer):
             self._next_trigger = self.warmup_k + self._stage * self.stage_len
 
     def _maybe_refresh_dataset(self) -> None:
-        if hasattr(self.dataset, "refresh_if_ready") and self.dataset.refresh_if_ready(plot_grid=True):
+        if hasattr(self.dataset, "refresh_if_ready") and self.dataset.refresh_if_ready(plot_grid=bool(self.cfg.dataset.get("plot_grid", True))):
             n = len(self.dataset)
             nv = min(int(getattr(self.cfg.trainer, "num_val")), max(1, n - 1))
             self._reset_split(n, nv)

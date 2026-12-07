@@ -1,0 +1,109 @@
+experiment:
+  dataset:
+    _target_: gunflows.dataset.streaming_dataset.StreamingDataset
+    phase_space_dim:
+    - 50
+    - 51
+    - 52
+    - 53
+    - 54
+    - 55
+    - 56
+    - 57
+    - 58
+    - 59
+    starting_folder: null
+    with_sampler: true
+    sampler_target: gunflows.backends.toy.ToyLLH
+    nf_ckpt: null
+    data_dir: ${hydra:runtime.output_dir}/generated_samples
+    gen_batch_size: 2000
+    max_batches: 10
+    num_samplers: 2
+    sampler_modes:
+    - auto
+    keep_last_n_batches_per_worker: 3
+    llh_config: toy
+    llh_overrides: []
+    llh_cwd: null
+    data_is_asimov: false
+    seed: 42
+    queue_size: 20
+    timeout: 300.0
+    plot_grid: false
+    plot_every: 5
+    out_dir: ${hydra:runtime.output_dir}/plots
+    reparam:
+    - - 50
+      - -5.0
+      - 10.0
+    start_gaussian: start.npz
+    sampler_device: cpu
+    llh_kwargs: {}
+  sampler:
+    threads: 1
+  model:
+    _target_: gunflows.flows.systematic_flow
+    total_dim: 60
+    dim_spline: ${len:${experiment.dataset.phase_space_dim}}
+    nflows: 4
+    hidden: 32
+    nlayers: 1
+    nbins: 8
+    tail_bound: 6.0
+    freeze_covflow: false
+    context_transform: true
+    n_context_flows: 2
+    n_hidden_layers: 2
+    hidden_dim: 32
+    mixture_base: mixbase.npz
+  optim:
+    _target_: torch.optim.Adam
+    lr: 1.0e-06
+    betas:
+    - 0.995
+    - 0.999
+    eps: 1.0e-08
+    weight_decay: 0.0
+    amsgrad: true
+  scheduler:
+    _target_: torch.optim.lr_scheduler.ExponentialLR
+    gamma: 0.99999
+  trainer:
+    _target_: gunflows.trainer.streaming_trainer.StreamingTrainer
+    epochs: 400
+    batch_size: 1000
+    num_val: 500
+    val_every: 100
+    device: cpu
+    seed: 42
+    early_stop:
+      patience: 10
+      min_delta: 100
+      min_epoch: 20000
+    loss:
+      name_train: kl_symmetric
+      name_val: kl_symmetric
+      cap_f: 100000000
+      cap_r: 100000000
+      kwargs:
+        a: 1.0
+        b: 1.0
+        clip_quantile: 0.999
+        temper: 0.2
+    warmup_k: 200
+    stage_len: 200
+    gen_batch_size: ${experiment.dataset.gen_batch_size}
+    use_best_for_sampling: false
+    sample_chunk_size: 200
+    save_full_nf: true
+    stage_log_csv: ${hydra:runtime.output_dir}/stage_log.csv
+    keep_last_n_sampler_ckpts: 2
+    keep_sampler_ckpt_every: 0
+    init_weights: null
+    refresh_every: 20
+  seed: 42
+  paths:
+    checkpoints_dir: ${hydra:runtime.output_dir}/checkpoints
+paths:
+  checkpoints_dir: ${hydra:run.dir}/checkpoints

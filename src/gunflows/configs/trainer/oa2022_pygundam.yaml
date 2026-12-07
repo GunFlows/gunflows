@@ -1,0 +1,35 @@
+_target_: gunflows.trainer.streaming_trainer.StreamingTrainer
+
+epochs: 200000
+batch_size: 20000
+num_val: 20000
+val_every: 100
+device: cuda
+seed: 42
+
+early_stop:
+  patience: 10
+  min_delta: 100
+  min_epoch: 20000
+
+loss:
+  name_train: kl_symmetric
+  name_val:   kl_symmetric
+  cap_f: 100000000
+  cap_r: 100000000
+  kwargs:
+    a: 1.0
+    b: 1.0
+    # kl_symmetric also takes clip_quantile (weights clipped at their batch quantile; the ladder: 0.999) and temper (adaptive
+    # tempering, effective fraction kept; the ladder: 0.2): ++experiment.trainer.loss.kwargs.clip_quantile=0.999
+
+warmup_k: 500
+stage_len: 500
+gen_batch_size: ${experiment.dataset.gen_batch_size}
+use_best_for_sampling: false
+sample_chunk_size: 200
+save_full_nf: true
+stage_log_csv: ${hydra:runtime.output_dir}/stage_log.csv
+keep_last_n_sampler_ckpts: 2
+keep_sampler_ckpt_every: 0   # also keep the sampler checkpoints of every N-th epoch (0: none)
+init_weights: null           # continue from these weights (a last_model.pth also brings its last_optim.pth)

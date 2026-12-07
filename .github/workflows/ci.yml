@@ -6,6 +6,8 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+  schedule:
+    - cron: "0 3 * * *"   # nightly: the job gundam against GUNDAM's latest commit
 
 jobs:
   test:
@@ -15,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
 
     steps:
       - name: Checkout code
@@ -36,6 +38,79 @@ jobs:
 
       - name: Run ruff
         run: python -m ruff check .
+
+      - name: Toy training on CPU, then sample and reload the flow
+        if: matrix.python-version == '3.12'
+        run: |
+          python -m gunflows.apps.train experiment=toy_llh hydra.run.dir=ci_toy \
+            experiment.trainer.device=cpu experiment.trainer.epochs=400 \
+            experiment.trainer.batch_size=1000 experiment.trainer.num_val=500 \
+            experiment.trainer.warmup_k=200 experiment.trainer.stage_len=200 experiment.trainer.val_every=100 \
+            experiment.dataset.num_samplers=2 experiment.dataset.gen_batch_size=2000 experiment.dataset.plot_grid=false \
+            experiment.sampler.threads=1
+          python - <<'EOF'
+          import numpy as np
+          from gunflows.backends.toy import ToyLLH
+          from gunflows.inference import load_training, check_report
+          llh = ToyLLH("toy")
+          flow = load_training("ci_toy", mean=llh.postfit_parameter_values, cov=llh.postfit_covariance_matrix)
+          theta, log_q = flow.sample(2000, seed=0)
+          assert np.isfinite(theta).all() and np.isfinite(log_q).all()
+          assert np.abs(flow.log_prob(theta) - log_q).max() < 1e-3, "log_prob of the reloaded flow differs from sample's log q"
+          nll = [llh.inject_params_and_compute_likelihood(list(t))[0] for t in theta]
+          print(flow.checkpoint, check_report(theta, log_q, nll))
+          EOF
+
+  gundam:
+    name: GUNDAM fit, flow training and check
+    if: github.event_name != 'push'   # pull requests, nightly, by hand
+    runs-on: ubuntu-latest
+    container: nadrino/gundam-ci-base:v1.0.0   # GUNDAM's own CI image: ROOT, pybind11, uproot in its Python
+    env:
+      GUNDAM_REPO: https://github.com/Mathiaselbaz/gundam.git   # fork until feature/gunflowsInterface is merged; then gundam-organization/gundam.git
+      GUNDAM_REF: feature/gunflowsInterface   # needs its getParameterLimits and getPhysicalLimits commit (6740149f); then main
+      GUNDAM_INSTALL: /opt/gundam
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: GUNDAM commit
+        id: gundam
+        run: echo "sha=$(git ls-remote $GUNDAM_REPO $GUNDAM_REF | head -1 | cut -f1)" >> $GITHUB_OUTPUT
+
+      - name: Cache the GUNDAM build
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.GUNDAM_INSTALL }}
+          key: gundam-${{ steps.gundam.outputs.sha }}-ci-base-v1.0.0
+
+      - name: Build GUNDAM with its Python interface (as GUNDAM's docker/Dockerfile)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch $GUNDAM_REF --recurse-submodules --shallow-submodules $GUNDAM_REPO $RUNNER_TEMP/gundam
+          mkdir $RUNNER_TEMP/gundam_build && cd $RUNNER_TEMP/gundam_build
+          cmake -D CMAKE_INSTALL_PREFIX=$GUNDAM_INSTALL \
+            -D WITH_PYTHON_INTERFACE=ON -D WITH_PYTHON_TEST_VENV=OFF \
+            -D GUNDAM_PYTHON_VERSIONS=$VIRTUAL_ENV/bin/python \
+            -D FETCHCONTENT_FULLY_DISCONNECTED=ON \
+            -D pybind11_DIR="$(python -m pybind11 --cmakedir)" \
+            $RUNNER_TEMP/gundam
+          cmake --build . --parallel 4 --target install
+
+      - name: Install package (torch for CPU)
+        run: |
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e ".[dev]"
+          echo "$GUNDAM_INSTALL/bin" >> $GITHUB_PATH
+          echo "LD_LIBRARY_PATH=$GUNDAM_INSTALL/lib:$LD_LIBRARY_PATH" >> $GITHUB_ENV
+          echo "PYTHONPATH=$GUNDAM_INSTALL/lib:$PYTHONPATH" >> $GITHUB_ENV
+
+      - name: gunFlowsTrainer on a tiny GUNDAM likelihood
+        run: |
+          python -c "import GUNDAM; print(GUNDAM.__file__)" && command -v gundamFitter gunFlowsTrainer   # the test skips without them
+          python -m pytest -v -s tests/test_gundam_tiny.py
 
   build:
     name: Build package

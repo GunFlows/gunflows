@@ -4,19 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gunflows"
-version = "1.0.0"
+version = "1.1.0"
 description = "Train and sample conditional normalizing flows for high-dimensional likelihoods"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = "LGPL-2.1-or-later"
-license-files = ["LICENCE.txt"]
+license-files = ["LICENCE"]
 keywords = ["normalizing-flows", "likelihood", "sampling", "pytorch"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -31,14 +30,17 @@ dependencies = [
     "scipy",
     "matplotlib",
     "tqdm",
-    "normflows>=1.7.3",
+    "normflows==1.7.3",   # exact: tested bit-identical to the fork it replaces (c6616b1)
 ]
+
+[project.scripts]
+gunFlowsTrainer = "gunflows.apps.flow_trainer:main"   # fit -> starting set -> training -> check, in one run folder
 
 [project.optional-dependencies]
 dev = [
     "build",
     "pytest",
-    "ruff",
+    "ruff==0.17.6",
     "twine",
 ]
 gundam = []
@@ -49,11 +51,17 @@ Repository = "https://github.com/GunFlows/gunflows"
 Issues = "https://github.com/GunFlows/gunflows/issues"
 
 [tool.ruff]
-extend-exclude = ["apps/gundam", "manual_tests"]
+extend-exclude = ["src/gunflows/backends/gundam", "manual_tests"]
 
 [tool.ruff.lint]
-extend-ignore = ["E401", "E402", "E701", "E702"]
+extend-ignore = ["E401", "E402", "E701", "E702",
+                 "B008", "B009", "B023", "BLE001", "C408", "I001", "PLR0402", "PLR1711", "PLW0133", "RUF022", "S110", "SIM102",
+                 "SIM115", "UP009", "UP034", "UP035",
+                 "EXE001", "EXE002"]   # style rules of ruff 0.17's defaults, not errors; EXE: file modes from commits on Windows
 
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["gunflows*"]
+
+[tool.setuptools.package-data]
+gunflows = ["configs/*.yaml", "configs/*/*.yaml"]   # the Hydra configs of gunflows.apps

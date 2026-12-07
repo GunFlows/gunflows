@@ -128,6 +128,10 @@ class StreamingDataset(BaseSystematicDataset):
         mean_shift=True,                   # include the second (mean-weight) shift
         plot_every=10,                      # only render grid plots every Nth refresh (rendering is the slow part, not the merge)
         keep_last_n_batches_per_worker=5,   # each worker deletes its own older batch npz files beyond this, regardless of whether the dataset ever consumed them
+        reparam=None,                       # bounded parameters [[index, lower, upper], ...] (upper null: one-sided): the flow works in logit/log coordinates
+        start_gaussian=None,                # npz with mean, cov: the workers' starting Gaussian and the flow's standardisation (default: the backend's best fit and post-fit covariance)
+        sampler_device="cpu",               # "cuda": the workers draw from the flow on the GPU
+        llh_kwargs=None,                    # extra arguments for the likelihood backend, e.g. {gpu: true}
     ):
         super().__init__()
         self.phase_space_dim = list(phase_space_dim)
@@ -171,7 +175,7 @@ class StreamingDataset(BaseSystematicDataset):
                 raise ValueError(
                     "sampler_target must be provided when with_sampler=True "
                     "(dotted path to a likelihood-sampler class, e.g. "
-                    "apps.gundam.likelihoodSampler.LikelihoodSampler)"
+                    "gunflows.backends.gundam.LikelihoodSampler)"
                 )
             self._start_sampler(
                 nf_ckpt=nf_ckpt,
@@ -190,6 +194,10 @@ class StreamingDataset(BaseSystematicDataset):
                 num_samplers=self.num_samplers,
                 sampler_modes=list(sampler_modes) if sampler_modes else ["auto"],
                 keep_last_n_batches=keep_last_n_batches_per_worker,
+                reparam=reparam,
+                start_gaussian=start_gaussian,
+                sampler_device=sampler_device,
+                llh_kwargs=dict(llh_kwargs or {}),
             )
             if not starting_folder:
                 if self.save_dir is not None:
@@ -315,7 +323,7 @@ class StreamingDataset(BaseSystematicDataset):
                     pass
                 self._seen_paths.discard(os.path.realpath(path))
                 continue
-            is_starting = (os.path.realpath(path) in self._starting_paths)
+            is_starting = (os.path.realpath(path) in self._starting_paths) and "logq_is_physical" not in ld.files   # a continuation's starting batches are flow draws: keep their log q
 
             data_phys = torch.tensor(ld["data"], dtype=torch.float32)
             log_p_phys = torch.tensor(ld["log_p"], dtype=torch.float32)
@@ -362,20 +370,18 @@ class StreamingDataset(BaseSystematicDataset):
                 if self.shift_mode == "per_batch":
                     med = torch.median(log_q_anchor - log_p_adj)
                     log_p_adj = log_p_adj + med
-                    if self.mean_shift:
-                        w = torch.exp(log_q_anchor - log_p_adj)
-                        q = torch.quantile(w, 0.995)
-                        w = w[w <= q].clamp_min(1e-40)
-                        log_p_adj = log_p_adj + torch.log(w.mean())
+                    if self.mean_shift:   # in log space, as below
+                        lw = log_q_anchor - log_p_adj
+                        lw = lw[lw <= torch.quantile(lw, 0.995)].clamp_min(np.log(1e-40))
+                        log_p_adj = log_p_adj + torch.logsumexp(lw, 0) - np.log(len(lw))
                 log_q_adj = log_p_adj
             elif self.shift_mode == "per_batch":
                 med = torch.median(log_q_adj - log_p_adj)
                 log_p_adj = log_p_adj + med
-                if self.mean_shift:
-                    w = torch.exp(log_q_adj - log_p_adj)
-                    q = torch.quantile(w, 0.995)
-                    w = w[w <= q].clamp_min(1e-40)
-                    log_p_adj = log_p_adj + torch.log(w.mean())
+                if self.mean_shift:   # log of the mean weight below its 99.5 % quantile, in log space: exp overflows float32 once log w spreads past 88
+                    lw = log_q_adj - log_p_adj
+                    lw = lw[lw <= torch.quantile(lw, 0.995)].clamp_min(np.log(1e-40))
+                    log_p_adj = log_p_adj + torch.logsumexp(lw, 0) - np.log(len(lw))
 
             data_std_list.append(data_std)
             log_q_list.append(log_q_adj)
@@ -410,11 +416,10 @@ class StreamingDataset(BaseSystematicDataset):
         if self.shift_mode == "global":
             shift = torch.median(self.log_q - self.log_p)
             self.log_p = self.log_p + shift
-            if self.mean_shift:
-                w = torch.exp(self.log_q - self.log_p)
-                q = torch.quantile(w, 0.995)
-                w = w[w <= q].clamp_min(1e-40)
-                self.log_p = self.log_p + torch.log(w.mean())
+            if self.mean_shift:   # same, in log space
+                lw = self.log_q - self.log_p
+                lw = lw[lw <= torch.quantile(lw, 0.995)].clamp_min(np.log(1e-40))
+                self.log_p = self.log_p + torch.logsumexp(lw, 0) - np.log(len(lw))
 
         self.cov = meta_last["cov"]; self.true_cov = meta_last["true_cov"]
         self.mean = meta_last["mean"]; self.titles = meta_last["titles"]
@@ -475,7 +480,7 @@ class StreamingDataset(BaseSystematicDataset):
                     latest_titles, min(10,len(self.phase_space_dim)), self.out_dir, self.phase_space_dim, "latest_unweighted", self.stage,
                 )
 
-    def _start_sampler(self, nf_ckpt, n_points, llh_config, llh_overrides, llh_cwd, sampler_target, seed, queue_size, save_dir=None, write_every=None, threads=6, data_is_asimov=True, model_cfg=None, num_samplers=1, sampler_modes=("auto",), keep_last_n_batches=5):
+    def _start_sampler(self, nf_ckpt, n_points, llh_config, llh_overrides, llh_cwd, sampler_target, seed, queue_size, save_dir=None, write_every=None, threads=6, data_is_asimov=True, model_cfg=None, num_samplers=1, sampler_modes=("auto",), keep_last_n_batches=5, reparam=None, start_gaussian=None, sampler_device="cpu", llh_kwargs=None):
         self._data_q = mp.Queue(maxsize=queue_size)
         self._stop_evt = mp.Event()
         self._gen_procs = []
@@ -503,6 +508,10 @@ class StreamingDataset(BaseSystematicDataset):
                 worker_id=i,
                 sampler_mode=worker_mode,
                 keep_last_n_batches=keep_last_n_batches,
+                reparam=reparam,
+                start_gaussian=start_gaussian,
+                sampler_device=sampler_device,
+                llh_kwargs=llh_kwargs,
             )
             p.start()
             self._gen_procs.append(p)

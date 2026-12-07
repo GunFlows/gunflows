@@ -40,6 +40,22 @@ import torch
 import logging, time, json
 
 from .base import pushd, resolve_target
+from gunflows.reparam import Reparam
+
+
+def reference_gaussian(mean, cov, start_gaussian=None, reparam=None):
+    """The workers' Gaussian (COV mode) and the flow's standardisation, in the flow's coordinates, float32: the backend's best fit
+    and post-fit covariance, or the npz `start_gaussian` (mean, cov; e.g. a run's init/mix.npz, the moments of a multimodal
+    start), with the bounded parameters of `reparam` mapped by the delta method. The inference uses the same function."""
+    mean_ref, cov_ref = np.asarray(mean, dtype=np.float32), np.asarray(cov, dtype=np.float32)
+    if start_gaussian:
+        m = np.load(start_gaussian)
+        mean_ref, cov_ref = m["mean"].astype(np.float32), m["cov"].astype(np.float32)
+    rp = Reparam(reparam)
+    if rp.enabled():
+        mean_u, cov_u = rp.moments_to_u(mean_ref.astype(np.float64), cov_ref.astype(np.float64))
+        mean_ref, cov_ref = mean_u.astype(np.float32), cov_u.astype(np.float32)
+    return mean_ref, cov_ref
 
 
 def _mcmc_propose(L: np.ndarray, current: np.ndarray, scale: float, rng: np.random.Generator) -> np.ndarray:
@@ -73,7 +89,11 @@ class NFSamplerProcess(mp.Process):
                  mcmc_adapt_rate: float = 1.0,
                  mcmc_adapt_lag: float = 100.0,
                  mcmc_adapt_exponent: float = 0.6,
-                 keep_last_n_batches: int = 5):
+                 keep_last_n_batches: int = 5,
+                 reparam: list | None = None,
+                 start_gaussian: str | None = None,
+                 sampler_device: str = "cpu",
+                 llh_kwargs: dict | None = None):
         print("Raw data_is_asimov:", repr(data_is_asimov), type(data_is_asimov))
         super().__init__(daemon=True)
         self.nf_ckpt = nf_ckpt
@@ -115,6 +135,11 @@ class NFSamplerProcess(mp.Process):
         self.mcmc_adapt_lag = float(mcmc_adapt_lag)
         self.mcmc_adapt_exponent = float(mcmc_adapt_exponent)
         self.keep_last_n_batches = int(keep_last_n_batches)
+        self.reparam = [list(r) for r in (reparam or [])]   # bounded parameters: the flow works in u, the likelihood in theta
+        self._rp = Reparam(self.reparam)
+        self.start_gaussian = start_gaussian
+        self.sampler_device = str(sampler_device)            # "cuda": draw from the flow on the GPU (one CPU thread takes ~76 ms per draw at 1076 parameters)
+        self.llh_kwargs = dict(llh_kwargs or {})             # extra backend arguments, e.g. {"gpu": True}
 
         print(f"NFSamplerProcess[{self.worker_id}] initialized: nf_ckpt={self.nf_ckpt} n_points={self.n_points} llh_config={self.llh_config} llh_cwd={self.llh_cwd} threads={self.threads} asimov={self.data_is_asimov} device={self.device} save_dir={self.save_dir} write_every={self.write_every} log_every={self.log_every} rethrow={self.rethrow}")
 
@@ -129,6 +154,7 @@ class NFSamplerProcess(mp.Process):
         self._progress_path = os.path.join(sd, f"progress_{self.worker_id}.json")
         sys.stdout = open(os.path.join(sd, f"stdout_{self.worker_id}.log"), "a", buffering=1)
         sys.stderr = open(os.path.join(sd, f"stderr_{self.worker_id}.log"), "a", buffering=1)
+        os.dup2(sys.stdout.fileno(), 1); os.dup2(sys.stderr.fileno(), 2)   # C++ (GUNDAM) output to the worker's own logs
         self._logger = logging.getLogger(f"sampling.{os.getpid()}")
         self._logger.setLevel(logging.INFO)
         self._logger.propagate = False
@@ -194,50 +220,22 @@ class NFSamplerProcess(mp.Process):
                 threads=self.threads,
                 data_is_asimov=self.data_is_asimov,
                 seed=self.seed,
+                **self.llh_kwargs,
             )
 
-    def _build_model_from_meta(self, meta: dict):
-        mod = importlib.import_module("gunflows.utils.build_flow")
-        build_base = getattr(mod, "build_base")
-        build_flow_layers = getattr(mod, "build_flow_layers")
-        build_model = getattr(mod, "build_model")
-        total_dim   = int(meta["total_dim"])
-        dim_spline  = int(meta["dim_spline"])
-        nflows      = int(meta["nflows"])
-        hidden      = int(meta["hidden"])
-        nlayers     = int(meta["nlayers"])
-        nbins       = int(meta["nbins"])
-        tail_bound  = float(meta["tail_bound"])
-        ctx_tr      = bool(meta.get("context_transform", True))
-        freeze_cf   = bool(meta.get("freeze_covflow", True))
-        n_ctx_flows = int(meta.get("n_context_flows", 12))
-        n_hidden    = int(meta.get("n_hidden_layers", 2))
-        hidden_dim  = int(meta.get("hidden_dim", 64))
+    def _device(self):
+        return "cuda" if self.sampler_device == "cuda" and torch.cuda.is_available() else "cpu"
 
-        base = build_base(total_dim)
-        tail_bounds = torch.ones(dim_spline) * tail_bound
-        flows = build_flow_layers(nflows, dim_spline, hidden, nlayers, nbins, tail_bounds, n_context=(total_dim - dim_spline))
+    def _nll(self, llh, x):
+        """-log L at a point in the flow's coordinates; with bounded parameters, -log p_u = -log p_theta - log|dtheta/du|."""
+        if not self._rp.enabled():
+            return llh.inject_params_and_compute_likelihood(np.asarray(x).tolist(), extend_continue=False)[0]
+        nll = llh.inject_params_and_compute_likelihood(np.asarray(self._rp.to_theta(x)).tolist(), extend_continue=False)[0]
+        return nll if nll == -1 else float(nll) - float(self._rp.log_jac(x))
 
-        cov_t  = torch.as_tensor(self._cov_ref,  dtype=torch.float32)
-        mean_t = torch.as_tensor(self._mean_ref, dtype=torch.float32)
-        std_t  = torch.sqrt(torch.diag(cov_t))
-        Dinv = torch.diag(1.0 / std_t)
-        S = Dinv @ cov_t @ Dinv
-        chol = torch.linalg.cholesky(S + 1e-6 * torch.eye(S.shape[0], dtype=S.dtype))
-
-        class TargetShim: pass
-        t = TargetShim()
-        t.list_dim_conditionnal = [i for i in range(total_dim) if i not in self.phase_space_dim]
-        t.phase_space_dim = self.phase_space_dim
-        t.cholesky = chol
-        t.std_per_dim = std_t
-        t.mean = mean_t
-        t.cov = S
-        t.true_cov = S
-
-        # Force model construction on CPU here to avoid temporary GPU allocations
-        # that can cause OOM when many sampler processes are created.
-        return build_model(base, flows, t, ctx_tr, freeze_cf, n_ctx_flows, n_hidden, hidden_dim, device=torch.device("cpu"))
+    def _build_model_from_meta(self, meta: dict, n_modes: int | None = None):
+        from gunflows.utils.build_flow import build_model_from_meta
+        return build_model_from_meta(meta, self.phase_space_dim, self._mean_ref, self._cov_ref, n_modes=n_modes)
 
     def _resolve_callable(self, target: str):
         try:
@@ -263,7 +261,7 @@ class NFSamplerProcess(mp.Process):
         obj = torch.load(self.nf_ckpt, map_location="cpu")
         if hasattr(obj, "state_dict") and callable(getattr(obj, "eval", None)):
             m = obj
-            m.to("cpu").eval()
+            m.to(self._device()).eval()
             return m
         if isinstance(obj, dict) and all(torch.is_tensor(v) for v in obj.values()):
             meta_path = os.path.splitext(self.nf_ckpt)[0] + ".json"
@@ -274,9 +272,9 @@ class NFSamplerProcess(mp.Process):
             need = {"total_dim","dim_spline","nflows","hidden","nlayers","nbins","tail_bound"}
             if need.issubset(set(meta.keys())):
                 if self._logger: self._logger.info("Rebuilding NF from meta hyperparameters")
-                m = self._build_model_from_meta(meta)
+                m = self._build_model_from_meta(meta, n_modes=obj["q0.mu"].shape[0] if "q0.mu" in obj else None)
                 m.load_state_dict(obj, strict=True)
-                m.to("cpu").eval()
+                m.to(self._device()).eval()
                 return m
             target = meta.get("_target_") or (self.model_cfg.get("_target_") if isinstance(self.model_cfg, dict) else None)
             if target:
@@ -289,7 +287,7 @@ class NFSamplerProcess(mp.Process):
                 m = ctor(**kwargs)
                 if hasattr(m, "load_state_dict"):
                     m.load_state_dict(obj, strict=True)
-                m.to("cpu").eval()
+                m.to(self._device()).eval()
                 return m
             raise RuntimeError("Cannot reconstruct NF: provide build hyperparameters in JSON or a valid _target_.")
         raise TypeError(f"Unsupported checkpoint object type: {type(obj)}")
@@ -302,8 +300,7 @@ class NFSamplerProcess(mp.Process):
         current = mean_ref.astype(np.float64).copy()
 
         with pushd(self.llh_cwd if self.llh_config else "."):
-            current_nll, _, _ = llh.inject_params_and_compute_likelihood(
-                current.tolist(), extend_continue=False)
+            current_nll = self._nll(llh, current)
         if current_nll == -1:
             raise RuntimeError(f"[worker {self.worker_id}] MCMC start point (postfit) outside domain.")
 
@@ -319,8 +316,7 @@ class NFSamplerProcess(mp.Process):
                 acc_x, acc_nll = [], []
                 while len(acc_x) < bsz and not self.stop_evt.is_set():
                     proposal = _mcmc_propose(L, current, np.exp(log_scale), rng)
-                    nll_p, _, _ = llh.inject_params_and_compute_likelihood(
-                        proposal.tolist(), extend_continue=False)
+                    nll_p = self._nll(llh, proposal)
                     accepted = False
                     if nll_p != -1 and rng.random() < np.exp(min(0.0, current_nll - nll_p)):
                         current, current_nll, accepted = proposal, nll_p, True
@@ -361,11 +357,14 @@ class NFSamplerProcess(mp.Process):
             self._write_progress(0, "unknown", status="starting")
             torch.set_grad_enabled(False)
             rng = torch.Generator().manual_seed(self.seed)
+            torch.manual_seed(self.seed)   # nf_model.sample uses the global generator, inherited identically by every forked worker
 
             llh = self._load_llh() if self.llh_config else None
             if llh is not None:
-                cov_ref = np.asarray(llh.postfit_covariance_matrix, dtype=np.float32)
-                mean_ref = np.asarray(llh.postfit_parameter_values, dtype=np.float32)
+                mean_ref, cov_ref = reference_gaussian(llh.postfit_parameter_values, llh.postfit_covariance_matrix,
+                                                       self.start_gaussian, self.reparam)
+                if self._logger and self.start_gaussian: self._logger.info(f"starting Gaussian from {self.start_gaussian}")
+                if self._logger and self._rp.enabled(): self._logger.info(f"bounded coordinates: {self.reparam}")
                 par_names = llh.get_parameter_names()
                 bestfit = float(getattr(llh, "likelihood_at_bestfit", 0.0))
             else:
@@ -381,7 +380,9 @@ class NFSamplerProcess(mp.Process):
             cov_t  = torch.as_tensor(cov_ref)
             mean_t = torch.as_tensor(mean_ref)
             L_phys = torch.linalg.cholesky(cov_t)
-            logdet_cov = 2.0 * torch.log(torch.diag(L_phys)).sum()
+            std_t = torch.sqrt(torch.diag(cov_t))
+            Dinv = torch.diag(1.0 / std_t)   # the flow's log q lives in the standardised space: so does this one (as the scale study)
+            logdet_covstd = 2.0 * torch.log(torch.diag(torch.linalg.cholesky(Dinv @ cov_t @ Dinv))).sum()
             const = cov_t.shape[0] * np.log(2.0 * np.pi)
 
             use_nf = bool(self.nf_ckpt) and os.path.isfile(self.nf_ckpt)
@@ -412,7 +413,7 @@ class NFSamplerProcess(mp.Process):
                     diff = (x_phys - mean_t).T
                     y = torch.linalg.solve_triangular(L_phys, diff, upper=False)
                     quad = (y * y).sum(dim=0)
-                    log_q = (0.5 * (quad + const + logdet_cov)).cpu().numpy().astype(np.float32)
+                    log_q = (0.5 * (quad + const + logdet_covstd)).cpu().numpy().astype(np.float32)
                     return x_phys, log_q
 
             while not self.stop_evt.is_set():
@@ -455,7 +456,7 @@ class NFSamplerProcess(mp.Process):
                         for i in range(x_np.shape[0]):
                             if self.stop_evt.is_set(): break
                             if self.llh_config:
-                                nll, _, _ = llh.inject_params_and_compute_likelihood(x_np[i].tolist(), extend_continue=False)
+                                nll = self._nll(llh, x_np[i])
                             else:
                                 raise NotImplementedError("Likelihood computation not implemented")
                             if nll == -1:

@@ -1,0 +1,61 @@
+defaults:
+  - override hydra/job_logging: disabled
+  - _self_
+
+# Parallel MCMC over a likelihood backend (gunflows.likelihood_sampler.mcmc_engine). Every key can be changed on the command
+# line, e.g. python -m gunflows.apps.mcmc likelihood.config=<fit.root> likelihood.cwd=<GUNDAM workspace> save_dir=<folder>
+
+likelihood:
+  sampler_target: gunflows.backends.gundam.LikelihoodSampler
+  config: ???               # fit file (GUNDAM: the fitter's output .root)
+  cwd: null                 # working directory of the backend (GUNDAM: the workspace); default: the folder of `config`
+  overrides: []
+  threads_per_chain: 4
+  asimov: false
+  kwargs: {}                # extra backend arguments
+
+device: cpu                 # gpu: every replica's likelihood on the job's GPU (GUNDAM: needs a CUDA build)
+
+mode: parallel_tempering    # or independent
+
+n_chains: 4                 # replicas (parallel_tempering) or chains (independent); 1 = no tempering
+beta_min:  0.05             # hottest replica; geometric spacing from 1 to beta_min
+temperatures: null          # or an explicit list, e.g. [1.0, 0.7, 0.5, 0.3]
+
+seed:    42
+n_steps: 100000             # production steps of the cold replica, for the whole chain over all jobs
+burn_in:  10000             # burn-in and adaptation steps (not stored)
+
+swap_interval: 50
+
+initial_scale:     1.0
+target_acceptance: 0.234
+adapt_rate:      1.0
+adapt_lag:     100.0
+adapt_exponent:  0.6
+
+# parallel_tempering only
+init_spread: 0.0            # 0: every replica starts at the best fit; > 0: at best fit + init_spread * L z (independent random starts per seed)
+start_point: null           # npz with the starting point `x`; null: the best fit
+proposal_cov: null          # npz with the proposal covariance `cov`; null: the post-fit covariance
+mirrors: none               # "index:m;index:m": mirror jumps x_i -> 2 m - x_i between the islands of a bimodal parameter
+mirror_prob: 0.0            # probability per step of a mirror jump instead of a random-walk step (0: off)
+thin: 10                    # keep every thin-th step of the cold replica (-log L of every step and replica is kept)
+chunk_steps: 50000          # write chunk_NNNNN.npz and state.pkl every chunk_steps production steps ...
+chunk_seconds: 3600         # ... or every chunk_seconds, whichever comes first
+wall_seconds: 1.0e12        # save and stop after this many seconds (a new run with the same save_dir continues)
+
+# independent only
+plot_every:      50000
+n_corner_params: 10
+xsec_only:       true
+out_file: mcmc.npz
+
+save_dir: ???               # output folder (parallel_tempering: state.pkl + chunk_*.npz; a new run with the same folder continues)
+
+hydra:
+  run:
+    dir: outputs/${now:%Y-%m-%d_%H-%M-%S}
+  output_subdir: null
+  job:
+    chdir: true

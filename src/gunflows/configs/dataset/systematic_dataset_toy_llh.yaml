@@ -1,0 +1,34 @@
+_target_: gunflows.dataset.streaming_dataset.StreamingDataset
+
+phase_space_dim:
+  [50,51,52,53,54,55,56,57,58,59]
+
+starting_folder: null     # folder of starting batches (a continuation: the previous block's generated_samples)
+
+with_sampler: true
+sampler_target: gunflows.backends.toy.ToyLLH
+nf_ckpt: null
+data_dir: ${hydra:runtime.output_dir}/generated_samples
+gen_batch_size: 50000
+max_batches: 10
+num_samplers: 10
+sampler_modes: [auto]
+keep_last_n_batches_per_worker: 3
+
+llh_config: toy
+llh_overrides: []
+llh_cwd: null
+data_is_asimov: false
+
+seed: 42
+queue_size: 20
+timeout: 300.0
+plot_grid: true
+plot_every: 5
+out_dir: ${hydra:runtime.output_dir}/plots
+
+# scale-study settings (defaults: off)
+reparam: []               # bounded parameters [[index, lower, upper], ...], upper null = one-sided: the flow works in logit/log coordinates
+start_gaussian: null      # npz with mean, cov (e.g. <run>/inputs/init/mix.npz): the workers' starting Gaussian and the flow's standardisation
+sampler_device: cpu       # cuda: the workers draw from the flow on the GPU
+llh_kwargs: {}            # extra likelihood-backend arguments, e.g. {gpu: true} (GUNDAM cache manager on the GPU)
