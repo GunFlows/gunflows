@@ -61,13 +61,13 @@ jobs:
           version = "${{ steps.version.outputs.version }}"
           path = Path("pyproject.toml")
           content = path.read_text(encoding="utf-8")
-          updated = re.sub(
+          updated, found = re.subn(
               r'(?m)^version = "[^"]+"$',
               f'version = "{version}"',
               content,
               count=1,
           )
-          if updated == content:
+          if not found:   # an unchanged file is fine: pyproject.toml may already carry this version
               raise RuntimeError("Could not update the project.version field in pyproject.toml")
           path.write_text(updated, encoding="utf-8")
           PY
