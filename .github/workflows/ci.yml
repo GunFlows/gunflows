@@ -67,8 +67,8 @@ jobs:
     runs-on: ubuntu-latest
     container: nadrino/gundam-ci-base:v1.0.0   # GUNDAM's own CI image: ROOT, pybind11, uproot in its Python
     env:
-      GUNDAM_REPO: https://github.com/gundam-organization/gundam.git
-      GUNDAM_REF: feature/gunflowsInterface   # needs its getParameterLimits and getPhysicalLimits commit (6740149f); main once it is merged
+      GUNDAM_REPO: https://github.com/Mathiaselbaz/gundam.git   # fork until feature/gunflowsInterface is merged; then gundam-organization/gundam.git
+      GUNDAM_REF: feature/gunflowsInterface   # needs its getParameterLimits and getPhysicalLimits commit (6740149f); then main
       GUNDAM_INSTALL: /opt/gundam
 
     steps:
