@@ -1,0 +1,1 @@
+{"_target_": "gunflows.flows.systematic_flow", "total_dim": 60, "dim_spline": 10, "nflows": 4, "hidden": 32, "nlayers": 1, "nbins": 8, "tail_bound": 6.0, "freeze_covflow": false, "context_transform": true, "n_context_flows": 2, "n_hidden_layers": 2, "hidden_dim": 32, "mixture_base": "mixbase.npz"}
