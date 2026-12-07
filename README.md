@@ -12,6 +12,8 @@ works against any likelihood implementing the same small interface.
 
 ## Install
 
+Standalone:
+
 ```bash
 pip install .          # from a checkout of this repo
 ```
@@ -20,10 +22,56 @@ Requires Python >= 3.10. Pulls in `torch`, `hydra-core`, `omegaconf`, `numpy`,
 `scipy`, `matplotlib`, `normflows`. No GUNDAM, no ROOT, no container needed for
 the core library or the toy-likelihood demo.
 
-To run against GUNDAM instead, you additionally need a GUNDAM/ROOT environment
-(see `env/` for the Apptainer image used on the cluster, and `setup_scripts/`
-for baobab-specific install helpers) — `gunflows.backends.gundam` is the only place in the
-codebase that imports GUNDAM/ROOT, and only when it is used.
+With GUNDAM: gunflows is GUNDAM's submodule `submodules/gunflows`. Build GUNDAM as in
+its README (`$REPO_DIR`, `$BUILD_DIR`, `$INSTALL_DIR`), with the Python interface and
+gunflows on:
+
+```bash
+cd $BUILD_DIR/gundam
+cmake   -D CMAKE_INSTALL_PREFIX:PATH=$INSTALL_DIR/gundam   -D CMAKE_BUILD_TYPE=Release   -D WITH_PYTHON_INTERFACE=ON   -D WITH_GUNFLOWS=ON   $REPO_DIR/gundam/.
+make install -j4
+source $INSTALL_DIR/gundam/setup.sh
+```
+
+`make install` pip-installs gunflows (without its dependencies) next to GUNDAM's Python
+module, and `gunFlowsTrainer` into `$INSTALL_DIR/gundam/bin`. Its dependencies (`torch`,
+`normflows`, `hydra-core`, ...) must already be in your Python environment.
+`gunflows.backends.gundam` is the only place in the codebase that imports GUNDAM/ROOT,
+and only when it is used.
+
+## A flow of a GUNDAM likelihood: `gunFlowsTrainer`
+
+From the fit to the checked flow, in one run folder:
+
+```bash
+gunFlowsTrainer -c config.yaml -o runs/nl10 -t 8 phase_space_dim=[100,101,102,103,104,105,106,107,108,109] mirrors=114:0
+```
+
+Steps: `fit` (gundamFitter) → `start` (starting draws and mixture base from the fit) →
+`train` (blocks, each continuing the previous one, cut by the job's walltime) → `check`
+(draws of the flow against the exact likelihood). `sample` and `mcmc` on request. Settings
+are `key=value` (defaults and their meaning: `DEFAULTS` in `gunflows/apps/flow_trainer.py`),
+saved in `<run>/run.yaml` and reused by later calls. One step, or a range:
+
+```bash
+gunFlowsTrainer -o runs/nl10 --only fit --n-fits 4     # fit 0 from the prior, 3 from thrown starts: one island per distinct minimum
+gunFlowsTrainer -o runs/nl10 --from train --to check   # in a batch job: the training continues where it stopped
+gunFlowsTrainer -o runs/nl10 --only sample             # draws of the trained flow
+gunFlowsTrainer -o runs/nl10 --to check --dry-run      # what each step would do
+```
+
+Run folder: `inputs/fit` (fits), `inputs/init` (starting set, `minima.json`),
+`flow/training_<tag>_s<seed>_b<k>` (blocks), `flow/checks`, `summary.json`.
+
+Use a trained flow:
+
+```python
+from gunflows.inference import load_run, check_report
+flow = load_run("runs/nl10")                 # the run's checked flow (or load_training("<training folder>"))
+theta, log_q = flow.sample(10_000, seed=0)   # parameter values, log density of the flow at them
+log_q = flow.log_prob(theta)
+report = check_report(theta, log_q, nll)     # nll: exact -log L at theta -> useful draws, k-hat, ...
+```
 
 ## Quickstart
 
@@ -73,16 +121,14 @@ src/gunflows/           the pip-installable library
   trainer/               StreamingTrainer: epoch loop, dataset refresh/re-split, NF-bootstrap staging
   likelihood_sampler/    NFSamplerProcess (background worker), MCMC engine, backend protocol
   utils/                 flow-building helpers
+  inference.py           a trained flow: load, sample, log_prob, check
+  apps/                  CLI entry points: train.py, sample.py, mcmc.py, flow_trainer.py (gunFlowsTrainer)
+  configs/               their Hydra config groups (dataset/model/trainer/experiment/...)
+  backends/gundam/       GUNDAM/ROOT-backed LikelihoodSampler (the only GUNDAM import site)
+  backends/toy/          GUNDAM-free demo likelihood (60 iid dims: 50 Gaussian + 10 skew-normal)
 
-apps/                    Hydra CLI entry points + likelihood backends (not pip-installed)
-  train.py, sample.py, mcmc.py
-  gundam/                GUNDAM/ROOT-backed LikelihoodSampler (the only GUNDAM import site)
-  toyllh/                GUNDAM-free demo likelihood (60 iid dims: 50 Gaussian + 10 skew-normal)
-
-configs/                 Hydra config groups (dataset/model/trainer/experiment/...)
 examples/                toy_llh_walkthrough.ipynb — quickstart notebook
 tests/                   pytest suite
-bash/                    SLURM submit scripts for cluster training runs
 ```
 
 ## Pluggable likelihood interface
