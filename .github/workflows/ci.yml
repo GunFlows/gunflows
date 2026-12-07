@@ -37,6 +37,28 @@ jobs:
       - name: Run ruff
         run: python -m ruff check .
 
+      - name: Toy training on CPU, then sample and reload the flow
+        if: matrix.python-version == '3.12'
+        run: |
+          python -m gunflows.apps.train experiment=toy_llh hydra.run.dir=ci_toy \
+            experiment.trainer.device=cpu experiment.trainer.epochs=400 \
+            experiment.trainer.batch_size=1000 experiment.trainer.num_val=500 \
+            experiment.trainer.warmup_k=200 experiment.trainer.stage_len=200 experiment.trainer.val_every=100 \
+            experiment.dataset.num_samplers=2 experiment.dataset.gen_batch_size=2000 experiment.dataset.plot_grid=false \
+            experiment.sampler.threads=1
+          python - <<'EOF'
+          import numpy as np
+          from gunflows.backends.toy import ToyLLH
+          from gunflows.inference import load_training, check_report
+          llh = ToyLLH("toy")
+          flow = load_training("ci_toy", mean=llh.postfit_parameter_values, cov=llh.postfit_covariance_matrix)
+          theta, log_q = flow.sample(2000, seed=0)
+          assert np.isfinite(theta).all() and np.isfinite(log_q).all()
+          assert np.abs(flow.log_prob(theta) - log_q).max() < 1e-3, "log_prob of the reloaded flow differs from sample's log q"
+          nll = [llh.inject_params_and_compute_likelihood(list(t))[0] for t in theta]
+          print(flow.checkpoint, check_report(theta, log_q, nll))
+          EOF
+
   build:
     name: Build package
     runs-on: ubuntu-latest
