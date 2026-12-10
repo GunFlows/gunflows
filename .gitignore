@@ -41,3 +41,8 @@ configs/model/*
 src/gunflows.egg-info/
 build/
 dist/
+
+# notebook runs: Jupyter checkpoints and the folders the examples write next to them
+.ipynb_checkpoints/
+examples/gundam_example/
+examples/Untitled*.ipynb
