@@ -31,6 +31,7 @@ dependencies = [
     "matplotlib",
     "tqdm",
     "normflows==1.7.3",   # exact: tested bit-identical to the fork it replaces (c6616b1)
+    "gundam-interface>=0.13.0",   # GUNDAM's engine for the GUNDAM backend (the compiled GUNDAM module comes from a GUNDAM install)
 ]
 
 [project.scripts]
