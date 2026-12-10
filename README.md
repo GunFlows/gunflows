@@ -38,11 +38,18 @@ gunflows reaches GUNDAM through `gundam-interface` (`GundamRuntime`, `GundamInte
 `gunflows.backends.gundam` is the only place in the codebase that imports GUNDAM/ROOT,
 and only when it is used.
 
-Or all of it in Docker (CPU), with Jupyter:
+Or all of it in Docker, with Jupyter. CPU:
 
 ```bash
 docker build -t gunflows .
 docker run --rm -p 8888:8888 -v "$PWD/examples:/work" -w /work gunflows
+```
+
+GPU (GUNDAM's CUDA backend in the likelihood workers, the flow trained on the GPU; CUDA 12.4, NVIDIA driver >= 550):
+
+```bash
+docker build --build-arg BASE=rootproject/root:6.32.00-ubuntu22.04 --build-arg GPU=1 -t gunflows:gpu .
+docker run --rm --gpus all -p 8888:8888 -v "$PWD/examples:/work" -w /work gunflows:gpu
 ```
 
 ## A flow of a GUNDAM likelihood: `gunFlowsTrainer`
