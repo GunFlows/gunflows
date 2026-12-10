@@ -19,12 +19,13 @@ pip install .          # from a checkout of this repo
 ```
 
 Requires Python >= 3.10. Pulls in `torch`, `hydra-core`, `omegaconf`, `numpy`,
-`scipy`, `matplotlib`, `normflows` and `gundam-interface` (pure Python). No GUNDAM, no ROOT,
+`scipy`, `matplotlib`, `normflows` and `gundam-interface` >= 0.14.0 (pure Python). No GUNDAM, no ROOT,
 no container needed for the core library or the toy-likelihood demo.
 
 With GUNDAM: build GUNDAM with its Python interface as in its README (`$REPO_DIR`,
 `$BUILD_DIR`, `$INSTALL_DIR`; its branch `experimental/BackendsImplementations`, for the
-CPU and CUDA backends), then install gunflows next to it:
+CPU and CUDA backends), then install gunflows next to it. With `nvcc` on the `PATH`, the
+build includes the CUDA backend (set `-D CMAKE_CUDA_ARCHITECTURES=...` for your GPU).
 
 ```bash
 cd $BUILD_DIR/gundam
@@ -52,39 +53,44 @@ docker build --build-arg BASE=rootproject/root:6.32.00-ubuntu22.04 --build-arg G
 docker run --rm --gpus all -p 8888:8888 -v "$PWD/examples:/work" -w /work gunflows:gpu
 ```
 
-## A flow of a GUNDAM likelihood: `gunFlowsTrainer`
+## A flow of a GUNDAM likelihood
 
-From the fit to the checked flow, in one run folder:
+From the fit to the checked flow, in one run folder. Steps: `fit` (gundamFitter) → `start`
+(starting draws and mixture base from the fit) → `train` (blocks, each continuing the previous
+one, cut by the job's walltime) → `check` (draws of the flow against the exact likelihood).
+`sample` and `mcmc` on request.
 
-```bash
-gunFlowsTrainer -c config.yaml -o runs/nl10 -t 8 phase_space_dim=[100,101,102,103,104,105,106,107,108,109] mirrors=114:0
-```
+Two ways to run them, with the same steps, settings and run folder:
 
-Steps: `fit` (gundamFitter) → `start` (starting draws and mixture base from the fit) →
-`train` (blocks, each continuing the previous one, cut by the job's walltime) → `check`
-(draws of the flow against the exact likelihood). `sample` and `mcmc` on request. Settings
-are `key=value` (defaults and their meaning: `DEFAULTS` in `gunflows/apps/flow_trainer.py`),
-saved in `<run>/run.yaml` and reused by later calls. One step, or a range:
-
-```bash
-gunFlowsTrainer -o runs/nl10 --only fit --n-fits 4     # fit 0 from the prior, 3 from thrown starts: one island per distinct minimum
-gunFlowsTrainer -o runs/nl10 --from train --to check   # in a batch job: the training continues where it stopped
-gunFlowsTrainer -o runs/nl10 --only sample             # draws of the trained flow
-gunFlowsTrainer -o runs/nl10 --to check --dry-run      # what each step would do
-```
-
-Run folder: `inputs/fit` (fits), `inputs/init` (starting set, `minima.json`),
-`flow/training_<tag>_s<seed>_b<k>` (blocks), `flow/checks`, `summary.json`.
-
-The same from Python, on a `gundam_interface` runtime (`examples/gundam_walkthrough.ipynb`):
+**1. Python API: `FlowTrainer`**, on a `gundam_interface` runtime (`examples/gundam_walkthrough.ipynb`):
 
 ```python
 from gundam_interface import GundamLoader, GundamRuntime
 from gunflows.apps.flow_trainer import FlowTrainer
 runtime = GundamRuntime(loader=GundamLoader(), workDir="workspace", configPath="config.yaml", nCpuThreads=8)
-trainer = FlowTrainer("runs/nl10", runtime, phase_space_dim=list(range(100, 110)), mirrors="114:0")
+trainer = FlowTrainer("runs/nl10", runtime, phase_space_dim=list(range(100, 110)), mirrors="114:0")   # gpu=True on a GPU
 trainer.fit(); trainer.start(); trainer.train(); trainer.check()
 ```
+
+**2. Command line: `gunFlowsTrainer`** (installed with gunflows), e.g. in a batch job:
+
+```bash
+gunFlowsTrainer -c config.yaml -o runs/nl10 -t 8 phase_space_dim=[100,101,102,103,104,105,106,107,108,109] mirrors=114:0
+gunFlowsTrainer -o runs/nl10 --only fit --n-fits 4     # fit 0 from the prior, 3 from thrown starts: one island per distinct minimum
+gunFlowsTrainer -o runs/nl10 --from train --to check   # the training continues where it stopped
+gunFlowsTrainer -o runs/nl10 --only sample             # draws of the trained flow
+gunFlowsTrainer -o runs/nl10 --to check --dry-run      # what each step would do
+```
+
+Settings are keyword arguments (API) or `key=value` (command line); defaults and their
+meaning: `DEFAULTS` in `gunflows/apps/flow_trainer.py`. They are saved in `<run>/run.yaml`
+and reused by later calls. Run folder: `inputs/fit` (fits), `inputs/init` (starting set,
+`minima.json`), `flow/training_<tag>_s<seed>_b<k>` (blocks), `flow/checks`, `summary.json`.
+
+On a GPU: `gpu=True` (API) or `--gpu` (command line) runs the fits and the likelihood workers
+on GUNDAM's CUDA backend and trains and samples the flow on the GPU. The likelihood alone
+chooses its backend through gundam-interface: `LikelihoodSampler(..., backend="CUDA")`
+(`"CPU"`, `"MPS"`; the default keeps the GUNDAM config's choice).
 
 Use a trained flow:
 
@@ -145,6 +151,8 @@ src/gunflows/           the pip-installable library
   likelihood_sampler/    NFSamplerProcess (background worker), MCMC engine, backend protocol
   utils/                 flow-building helpers
   inference.py           a trained flow: load, sample, log_prob, check
+  mixture_base.py        Gaussian-mixture base of the flow (one component per posterior mode)
+  reparam.py             bounded parameters mapped to an unbounded flow coordinate (logit, log)
   apps/                  CLI entry points: train.py, sample.py, mcmc.py, flow_trainer.py (gunFlowsTrainer)
   configs/               their Hydra config groups (dataset/model/trainer/experiment/...)
   backends/gundam/       GUNDAM/ROOT-backed LikelihoodSampler (the only GUNDAM import site)
@@ -153,6 +161,8 @@ src/gunflows/           the pip-installable library
 examples/                toy_llh_walkthrough.ipynb — quickstart notebook (toy likelihood)
                          gundam_walkthrough.ipynb — GUNDAM through gundam-interface, FlowTrainer, diagnostics
 tests/                   pytest suite
+Dockerfile               CPU or GPU image: GUNDAM, gunflows, Jupyter
+.github/workflows/       CI: builds GUNDAM's backends branch, runs the tests
 ```
 
 ## Pluggable likelihood interface
