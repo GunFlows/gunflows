@@ -19,25 +19,31 @@ pip install .          # from a checkout of this repo
 ```
 
 Requires Python >= 3.10. Pulls in `torch`, `hydra-core`, `omegaconf`, `numpy`,
-`scipy`, `matplotlib`, `normflows`. No GUNDAM, no ROOT, no container needed for
-the core library or the toy-likelihood demo.
+`scipy`, `matplotlib`, `normflows` and `gundam-interface` (pure Python). No GUNDAM, no ROOT,
+no container needed for the core library or the toy-likelihood demo.
 
-With GUNDAM: gunflows is GUNDAM's submodule `submodules/gunflows`. Build GUNDAM as in
-its README (`$REPO_DIR`, `$BUILD_DIR`, `$INSTALL_DIR`), with the Python interface and
-gunflows on:
+With GUNDAM: build GUNDAM with its Python interface as in its README (`$REPO_DIR`,
+`$BUILD_DIR`, `$INSTALL_DIR`; its branch `experimental/BackendsImplementations`, for the
+CPU and CUDA backends), then install gunflows next to it:
 
 ```bash
 cd $BUILD_DIR/gundam
-cmake   -D CMAKE_INSTALL_PREFIX:PATH=$INSTALL_DIR/gundam   -D CMAKE_BUILD_TYPE=Release   -D WITH_PYTHON_INTERFACE=ON   -D WITH_GUNFLOWS=ON   $REPO_DIR/gundam/.
+cmake -D CMAKE_INSTALL_PREFIX:PATH=$INSTALL_DIR/gundam -D CMAKE_BUILD_TYPE=Release -D WITH_PYTHON_INTERFACE=ON $REPO_DIR/gundam/.
 make install -j4
 source $INSTALL_DIR/gundam/setup.sh
+pip install .          # gunflows, from a checkout of this repo
 ```
 
-`make install` pip-installs gunflows (without its dependencies) next to GUNDAM's Python
-module, and `gunFlowsTrainer` into `$INSTALL_DIR/gundam/bin`. Its dependencies (`torch`,
-`normflows`, `hydra-core`, ...) must already be in your Python environment.
+gunflows reaches GUNDAM through `gundam-interface` (`GundamRuntime`, `GundamInterface`);
 `gunflows.backends.gundam` is the only place in the codebase that imports GUNDAM/ROOT,
 and only when it is used.
+
+Or all of it in Docker (CPU), with Jupyter:
+
+```bash
+docker build -t gunflows .
+docker run --rm -p 8888:8888 -v "$PWD/examples:/work" -w /work gunflows
+```
 
 ## A flow of a GUNDAM likelihood: `gunFlowsTrainer`
 
@@ -62,6 +68,16 @@ gunFlowsTrainer -o runs/nl10 --to check --dry-run      # what each step would do
 
 Run folder: `inputs/fit` (fits), `inputs/init` (starting set, `minima.json`),
 `flow/training_<tag>_s<seed>_b<k>` (blocks), `flow/checks`, `summary.json`.
+
+The same from Python, on a `gundam_interface` runtime (`examples/gundam_walkthrough.ipynb`):
+
+```python
+from gundam_interface import GundamLoader, GundamRuntime
+from gunflows.apps.flow_trainer import FlowTrainer
+runtime = GundamRuntime(loader=GundamLoader(), workDir="workspace", configPath="config.yaml", nCpuThreads=8)
+trainer = FlowTrainer("runs/nl10", runtime, phase_space_dim=list(range(100, 110)), mirrors="114:0")
+trainer.fit(); trainer.start(); trainer.train(); trainer.check()
+```
 
 Use a trained flow:
 
@@ -127,7 +143,8 @@ src/gunflows/           the pip-installable library
   backends/gundam/       GUNDAM/ROOT-backed LikelihoodSampler (the only GUNDAM import site)
   backends/toy/          GUNDAM-free demo likelihood (60 iid dims: 50 Gaussian + 10 skew-normal)
 
-examples/                toy_llh_walkthrough.ipynb — quickstart notebook
+examples/                toy_llh_walkthrough.ipynb — quickstart notebook (toy likelihood)
+                         gundam_walkthrough.ipynb — GUNDAM through gundam-interface, FlowTrainer, diagnostics
 tests/                   pytest suite
 ```
 
