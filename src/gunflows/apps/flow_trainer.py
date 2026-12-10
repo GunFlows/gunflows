@@ -506,6 +506,52 @@ def run_mcmc(R, s, dry=False):
 RUNNERS = {"fit": run_fit, "start": run_start, "train": run_train, "check": run_check, "sample": run_sample, "mcmc": run_mcmc}
 
 
+class FlowTrainer:
+    """gunFlowsTrainer from Python: the same steps, settings and run folder as the command.
+
+        runtime = GundamRuntime(loader=GundamLoader(), workDir="workspace", configPath="config.yaml", nCpuThreads=4)
+        trainer = FlowTrainer("runs/nl10", runtime, phase_space_dim=[100, 101], epochs=20000)
+        trainer.fit(); trainer.start(); trainer.train(); trainer.check()
+
+    runtime (a gundam_interface.GundamRuntime) gives the GUNDAM config, its folder (workspace), its overrides and the threads;
+    the keyword arguments are settings (DEFAULTS above). A run folder that has a run.yaml keeps its settings unless given again."""
+
+    def __init__(self, run, runtime=None, **overrides):
+        self.run = Path(run).resolve()
+        s = settings(self.run) if (self.run / "run.yaml").exists() else OmegaConf.create(DEFAULTS)
+        if runtime is not None:
+            s = OmegaConf.merge(s, {"config": str(runtime.absoluteConfigPath), "workspace": str(runtime.absoluteWorkDir),
+                                    "threads": int(runtime.nCpuThreads),
+                                    "fitter_args": [a for p in runtime.absoluteOverridePaths for a in ("-of", str(p))]})
+        s = OmegaConf.merge(s, overrides)
+        if s.workspace:
+            s.workspace = str(Path(s.workspace).resolve())
+        if not s.config:
+            raise ValueError("no GUNDAM config: give a runtime (or config=...)")
+        self.run.mkdir(parents=True, exist_ok=True); OmegaConf.save(s, self.run / "run.yaml")
+        self.settings = s
+
+    def fit(self):
+        run_fit(self.run, self.settings)
+
+    def start(self):
+        run_start(self.run, self.settings)
+
+    def train(self):
+        run_train(self.run, self.settings)
+
+    def check(self):
+        """The check (inference.check_report of check_draws draws); returns summary.json's flow."""
+        run_check(self.run, self.settings)
+        return json.loads((self.run / "summary.json").read_text())["flow"]
+
+    def sample(self):
+        run_sample(self.run, self.settings)
+
+    def mcmc(self):
+        run_mcmc(self.run, self.settings)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="gunFlowsTrainer", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("-c", "--config-file", dest="config", help="gundamFitter config (relative to the workspace or the current folder)")
