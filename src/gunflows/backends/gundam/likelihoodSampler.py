@@ -40,7 +40,7 @@ class LikelihoodSampler:
         - data_is_asimov: Boolean indicating if the data is Asimov (True) or real data (False).
         - seed: Random seed for reproducibility. If None, uses current time.
         - llh_cwd: Directory to change to before loading the config file. If None, uses current directory.
-        - gpu: run GUNDAM's propagation on the GPU (its cache manager; needs a CUDA build of GUNDAM), as gundamFitter --gpu.
+        - gpu: run GUNDAM's propagation on the GPU (its CUDA backend; needs a CUDA build of GUNDAM with backends).
         """
         self.gpu = bool(gpu)
         self.likelihood_interface = None
@@ -68,10 +68,6 @@ class LikelihoodSampler:
     def _initialize(self, config_file, override_files, threads, data_is_asimov, seed, light_mode):
 
         GUNDAM.setNumberOfThreads(threads)
-        if self.gpu:   # GUNDAM's cache manager, as gundamFitter --gpu
-            if not hasattr(GUNDAM, "enableLegacyCacheManager"):
-                raise RuntimeError("gpu=True needs GUNDAM.enableLegacyCacheManager(), which this GUNDAM build does not have")
-            GUNDAM.enableLegacyCacheManager()
         GUNDAM.setLightOutputMode(True)
         self.app = GUNDAM.GundamApp("GUNDAM: likelihood sampler")
 
@@ -121,6 +117,8 @@ class LikelihoodSampler:
 
         # The following needs the propagator to be initialized
         self.load_data_histograms()
+        if self.gpu:   # after the data histograms, which the backend copies
+            self.fitter.getBackendsManager().activate("CUDA")
         self.likelihood_interface.propagateAndEvalLikelihood()
 
         # Load the postfit covariance matrix into the propagator

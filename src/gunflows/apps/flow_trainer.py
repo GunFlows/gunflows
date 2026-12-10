@@ -38,7 +38,7 @@ config: null              # fit config (-c), e.g. configToyOA_100plus10_noDet.ya
 workspace: null           # folder gundamFitter and the likelihood run from (default: the config's folder)
 fitter_args: []           # extra gundamFitter arguments, e.g. ["-O", "/fitterEngineConfig/...=..."]
 threads: 4                # -t: GUNDAM threads of the fit, the starting set and the check
-gpu: false                # --gpu: GUNDAM's cache manager on the GPU, the flow trained and sampled on the GPU
+gpu: false                # --gpu: GUNDAM's CUDA backend, the flow trained and sampled on the GPU
 
 # fit: fit 0 starts from the prior values (bash/run_fit.sh); fits 1 .. n_fits-1 from prior throws (gundamFitter --kick-mc kick -s fit_seed+k)
 n_fits: 1
@@ -133,7 +133,7 @@ def run_fit(R, s, dry=False):
         name = "fit" if k == 0 else f"fit_{k}"; f = out / f"{name}.root"
         if f.exists():
             print(f"fit {k}: {f} is there", flush=True); continue
-        cmd = ["gundamFitter", "-c", str(s.config), "-t", str(s.threads)] + (["--gpu"] if s.gpu else [])
+        cmd = ["gundamFitter", "-c", str(s.config), "-t", str(s.threads)] + (["--backend", "CUDA"] if s.gpu else [])
         cmd += (["--kick-mc", str(s.kick), "-s", str(int(s.fit_seed) + k)] if k else []) + [str(a) for a in s.fitter_args]
         cmd += ["-o", str(out / f"{name}.running.root")]
         print(f"fit {k}: cd {ws} && {' '.join(cmd)} > {out / name}.log", flush=True)
@@ -511,7 +511,7 @@ def main(argv=None):
     p.add_argument("-c", "--config-file", dest="config", help="gundamFitter config (relative to the workspace or the current folder)")
     p.add_argument("-o", "--out-dir", dest="run", required=True, help="run folder")
     p.add_argument("-t", "--nb-threads", dest="threads", type=int, help="GUNDAM threads")
-    p.add_argument("--gpu", action="store_true", default=None, help="GUNDAM's cache manager and the flow on the GPU")
+    p.add_argument("--gpu", action="store_true", default=None, help="GUNDAM's CUDA backend and the flow on the GPU")
     p.add_argument("--n-fits", dest="n_fits", type=int, help="fits: one from the prior values, the others from prior throws")
     p.add_argument("--only", choices=STEPS, help="run this step only")
     p.add_argument("--from", dest="first", choices=STEPS, help="first step (default fit)")
