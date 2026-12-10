@@ -31,7 +31,8 @@ def pushd(path: str):
         os.chdir(prev)
 
 class LikelihoodSampler:
-    def __init__(self, config_file, override_files=None, threads=1, data_is_asimov=False, seed=None, llh_cwd=None, light_mode=False, gpu=False):
+    def __init__(self, config_file, override_files=None, threads=1, data_is_asimov=False, seed=None, llh_cwd=None, light_mode=False, gpu=False,
+                 backend=None):
         """
         Initialize the LikelihoodSampler with the given configuration.
         Parameters:
@@ -42,8 +43,9 @@ class LikelihoodSampler:
         - seed: Random seed for reproducibility. If None, uses current time.
         - llh_cwd: Directory to change to before loading the config file. If None, uses current directory.
         - gpu: run GUNDAM's propagation on the GPU (its CUDA backend; needs a CUDA build of GUNDAM with backends).
+        - backend: GUNDAM's backend, "CPU", "CUDA" or "MPS"; None (default) keeps the GUNDAM config's choice. gpu=True means "CUDA".
         """
-        self.gpu = bool(gpu)
+        self.backend = backend or ("CUDA" if gpu else None)
         self.likelihood_interface = None
         self.fitter = None
         self.propagator = None
@@ -77,7 +79,8 @@ class LikelihoodSampler:
             raise ValueError("Data is not set to Asimov, but no root file provided. Please provide a root file with data histograms.")
         self.runtime = GundamRuntime(loader=GundamLoader(), workDir=os.getcwd(), nCpuThreads=int(threads),
                                      configPath=None if root else config_file, outputRootPath=config_file if root else None,
-                                     overrideList=list(self.override_files), dataType="Asimov", loadDataHistograms=root and not data_is_asimov)
+                                     overrideList=list(self.override_files), dataType="Asimov", loadDataHistograms=root and not data_is_asimov,
+                                     backend=self.backend)
         print("GUNDAM config:", config_file, "overrides:", self.override_files, flush=True)
         self.gundam = GundamInterface(self.runtime)
         self.gundam.configure()
@@ -104,6 +107,8 @@ class LikelihoodSampler:
 
         # Initialize the fitter engine (and, from a fit file, its data histograms) and get the likelihood interface
         self.gundam.initialize()
+        if root and not data_is_asimov and hasattr(self.fitter, "getBackendsManager"):
+            self.fitter.getBackendsManager().updateDataHistograms()   # the fit file's data, loaded after the engine started, to the active backend (no effect on CPU; CUDA not yet tested)
         self.likelihood_interface = self.fitter.getLikelihoodInterface()
         if root and not data_is_asimov:
             print(self.likelihood_interface.getSampleBreakdownTable())
@@ -111,8 +116,6 @@ class LikelihoodSampler:
         # Get the model propagator from the likelihood interface
         self.propagator = self.likelihood_interface.getModelPropagator()
 
-        if self.gpu:   # after the data histograms, which the backend copies
-            self.fitter.getBackendsManager().activate("CUDA")
         self.likelihood_interface.propagateAndEvalLikelihood()
 
         # Load the postfit covariance matrix into the propagator

@@ -2,7 +2,7 @@ ARG BASE=nadrino/gundam-ci-base:v1.0.0
 FROM ${BASE}
 ARG GPU=0
 ARG CUDA_ARCHS="86;89"
-ARG GUNDAM_REF=bfe9f02b
+ARG GUNDAM_REF=1b8a7ed0
 
 RUN if [ "$GPU" = 1 ]; then \
       apt-get update \
