@@ -55,7 +55,7 @@ docker run --rm --gpus all -p 8888:8888 -v "$PWD/examples:/work" -w /work gunflo
 
 ## A flow of a GUNDAM likelihood
 
-From the fit to the checked flow, in one run folder. Steps: `fit` (gundamFitter) → `start`
+From the fit to the checked flow, in one run folder. Steps: `fit` (GUNDAM's fit through gundam-interface) → `start`
 (starting draws and mixture base from the fit) → `train` (blocks, each continuing the previous
 one, cut by the job's walltime) → `check` (draws of the flow against the exact likelihood).
 `sample` and `mcmc` on request.

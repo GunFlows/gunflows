@@ -340,7 +340,7 @@ class LikelihoodSampler:
         print("Post-Fit covariance matrix loaded.")
 
     def read_fit_result(self, fit_file):
-        """Best fit, post-fit covariance and convergence flag of another fit of the same likelihood (a gundamFitter output file,
+        """Best fit, post-fit covariance and convergence flag of another fit of the same likelihood (a fit file,
         e.g. from other starting values), read with this sampler's propagator; this sampler's own fit is left as it was."""
         own = self.fitter_root_file, self.postfit_parameter_values, self.postfit_covariance_matrix
         try:
@@ -421,18 +421,6 @@ class LikelihoodSampler:
                 values.append(par.getParameterValue())
         return values
 
-    def get_list_of_samples(self, propagator):
-        if propagator is None:
-            raise RuntimeError("The propagator object is not initialized.")
-        sample_names = []
-        samples = []
-        for sample in self.propagator.getSampleSet().getSampleList():
-            if not sample.isEnabled():
-                continue
-            sample_names.append(sample.getName())
-            samples.append(sample)
-        return sample_names, samples
-
     def throw_one_from_covariance(self, printout=False, max_tries=100000):
         """One throw x = bestfit + L z from the post-fit covariance (L its Cholesky factor over the free parameters, z ~ N(0, I)),
         redrawn while x is outside the parameters' domain. Returns (x, weights, chi2): weights[i] = z_i^2 (0 for parameters fixed in
@@ -496,46 +484,6 @@ class LikelihoodSampler:
             if disable_tqdm:
                 print(f"Sample {i}/{n}: NLL = {NLL_tot:.2f}, gNLL = {sum(weight for weight in weights):.2f}, Params = {big_vector_summary(params)}")
         return params_list, weights_list, NLL_tot_list
-
-    def generate_dataset_dictionary(self, params_list, baseline_NLL_list, NLL_tot_list):
-        """
-        Generate a dataset dictionary from the lists of parameters, weights, and NLL values, plus the covariance matrix and the best fit parameter values.
-        Dictionary structure:
-        {
-            "data": parameter values in the real space (params_list) [N,711]
-            "log_p": negative-log likelihood (NLL_tot_list) [N,1]
-            "log_q": negative-log sampling probability (baseline_NLL_list) [N,1]
-            "cov": post-fit covariance matrix (self.postfit_covariance_matrix) [711,711]
-            "mean": parameter values at best-fit (self.postfit_parameter_values)  [1,711]
-            "par_names": names of the parameters (self.get_parameter_names) [1,711]
-            "bestfit_nll": negative-log likelihood at best fit (self.likelihood_at_bestfit) [1,1]
-        }
-        """
-        if self.postfit_covariance_matrix is None:
-            raise RuntimeError("Postfit covariance matrix is not set. Please load it first.")
-        if self.postfit_parameter_values is None:
-            raise RuntimeError("Postfit parameter values are not set. Please load them first.")
-        if len(params_list) != len(baseline_NLL_list) or len(params_list) != len(NLL_tot_list):
-            raise ValueError("The lengths of params_list, baseline_NLL_list, and NLL_tot_list must be the same.")
-
-        # printout shape of all lists
-        print(f"data shape: {len(params_list)} x {len(params_list[0])} ")
-        print(f"log_q shape: {len(baseline_NLL_list)} ")
-        print(f"log_p shape: {len(NLL_tot_list)} ")
-        print(f"cov shape: {len(self.postfit_covariance_matrix)} x {len(self.postfit_covariance_matrix[0])} ")
-        print(f"mean shape: {len(self.postfit_parameter_values)} ")
-        print(f"par_names shape: {len(self.get_parameter_names())} ")
-
-        dataset_dict = {
-            "data": params_list,
-            "log_p": NLL_tot_list,
-            "log_q": baseline_NLL_list,
-            "cov": self.postfit_covariance_matrix,
-            "mean": self.postfit_parameter_values,
-            "par_names": self.get_parameter_names(),
-            "bestfit_nll": self.likelihood_at_bestfit
-        }
-        return dataset_dict
 
     def get_gundam_config_yaml(self):
         return self.runtime._buildConfigBuilder(GUNDAM).toString()

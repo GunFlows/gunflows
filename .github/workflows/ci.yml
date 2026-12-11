@@ -112,7 +112,7 @@ jobs:
 
       - name: gunFlowsTrainer on a tiny GUNDAM likelihood
         run: |
-          python -c "import GUNDAM; print(GUNDAM.__file__)" && command -v gundamFitter gunFlowsTrainer   # the test skips without them
+          python -c "import GUNDAM; print(GUNDAM.__file__)" && command -v gunFlowsTrainer   # the test skips without them
           python -m pytest -v -s tests/test_gundam_tiny.py
 
   build:

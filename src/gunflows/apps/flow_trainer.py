@@ -10,7 +10,7 @@ scale_check.py (check), as one command. Steps, in order: fit, start, train, chec
 Each reads the run's settings (<run>/run.yaml: DEFAULTS below with the command line's key=value) and what earlier steps wrote, and
 writes its own; a step whose output is there is skipped, so a stopped run continues where it stopped.
     <run>/run.yaml
-    <run>/inputs/fit/fit.root, fit_<k>.root, *.log        fit: gundamFitter, fit 0 from the prior values, the others from throws
+    <run>/inputs/fit/fit.root, fit_<k>.root, *.log        fit: GUNDAM's fit (gundam-interface), fit 0 from the prior values, the others from throws
     <run>/inputs/init/mix.npz, mixbase_c.npz, ensemble_u/  start: starting set and the flow's base; minima.json (the fits kept)
     <run>/flow/training_<tag>/, train_<tag>.log, blocks.json   train: the blocks (blocks.json: their epochs)
     <run>/flow/checks/draws_<tag>.npz, check_<tag>.json   check: draws of the last block's flow with their exact -log L
@@ -20,6 +20,7 @@ Run from the GUNDAM workspace, or give workspace=<folder>; the events as the con
 import argparse
 import csv
 import json
+import multiprocessing
 import os
 import re
 import subprocess
@@ -33,14 +34,15 @@ from omegaconf import OmegaConf
 from gunflows.reparam import Reparam
 
 DEFAULTS = """
-# GUNDAM (as gundamFitter)
+# GUNDAM
 config: null              # fit config (-c), e.g. configToyOA_100plus10_noDet.yaml
-workspace: null           # folder gundamFitter and the likelihood run from (default: the config's folder)
-fitter_args: []           # extra gundamFitter arguments, e.g. ["-O", "/fitterEngineConfig/...=..."]
+workspace: null           # folder the fit and the likelihood run from (default: the config's folder)
+overrides: []             # override files of the config
+data_type: RealData       # data of the fit: RealData (the config's data), Asimov or Toy
 threads: 4                # -t: GUNDAM threads of the fit, the starting set and the check
 gpu: false                # --gpu: GUNDAM's CUDA backend, the flow trained and sampled on the GPU
 
-# fit: fit 0 starts from the prior values (bash/run_fit.sh); fits 1 .. n_fits-1 from prior throws (gundamFitter --kick-mc kick -s fit_seed+k)
+# fit: fit 0 starts from the prior values (bash/run_fit.sh); fits 1 .. n_fits-1 from prior throws (seed fit_seed+k)
 n_fits: 1
 kick: 1.0                 # width of the throws in prior standard deviations
 fit_seed: 1000
@@ -92,7 +94,11 @@ FRACS = (0.0025, 0.005, 0.01, 0.02, 0.04, 0.07, 0.1, 0.15, 0.2, 0.3, 0.5, 0.75, 
 # ---------------------------------------------------------------------------------------------------- the run folder
 def settings(run):
     """The run's settings: DEFAULTS with <run>/run.yaml on top."""
-    return OmegaConf.merge(OmegaConf.create(DEFAULTS), OmegaConf.load(Path(run) / "run.yaml"))
+    s = OmegaConf.load(Path(run) / "run.yaml")
+    if "fitter_args" in s:   # gundamFitter's arguments, before the fit went through gundam-interface
+        raise SystemExit(f"{Path(run) / 'run.yaml'}: fitter_args (gundamFitter arguments) is no longer read; give the config's "
+                         f"override files as overrides: [...] and remove fitter_args")
+    return OmegaConf.merge(OmegaConf.create(DEFAULTS), s)
 
 
 def workspace(s):
@@ -124,25 +130,52 @@ def parse_mirrors(text):
 
 
 # ---------------------------------------------------------------------------------------------------- fit (bash/run_fit.sh)
+def one_fit(s, ws, k, path, log):
+    """One GUNDAM fit through gundam-interface, in its own process (its output to log): engine.fit() runs Migrad, then Hesse, and
+    writes them to path in gundamFitter's file layout. Fit k > 0 starts from a throw of the free parameters around their priors
+    (the config's throw, seed fit_seed + k), scaled to kick prior standard deviations."""
+    fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644); os.dup2(fd, 1); os.dup2(fd, 2)
+    from gundam_interface import GundamInterface, GundamLoader, GundamRuntime
+    rt = GundamRuntime(loader=GundamLoader(), workDir=ws, configPath=s["config"], overrideList=list(s["overrides"]),
+                       dataType=s["data_type"], nCpuThreads=int(s["threads"]), backend="CUDA" if s["gpu"] else None,
+                       randomSeed=int(s["fit_seed"]) + k)
+    g = GundamInterface(rt); g.configure()
+    output = rt.getGundamModule().GundamOutputManager(str(path))
+    g.engine.setOutput(output, "FitterEngine")
+    g.initialize()
+    if k:
+        pm = g.getModel().getParametersManager(); pars = pm.getActiveParameterList(); x0 = pm.getParameterValues()
+        pm.throwParameters()
+        x = x0 + float(s["kick"]) * (pm.getParameterValues() - x0)
+        free = np.array([not p.handle.isFixed() for p in pars]); pm.setParameterValues(np.where(free, x, x0))
+        g.getMinimizer().updateFitParameterSettings()   # the fit starts from the values set, not from the config's
+    with rt.runFromWorkingDirectory():
+        g.engine.fit()
+    output.close()
+    import ROOT   # the config, where gundamFitter writes it: the likelihood sampler rebuilds GUNDAM from the fit file's own config
+    f = ROOT.TFile(str(path), "UPDATE")
+    f.mkdir("gundam/config", "", True).WriteObject(ROOT.TNamed("unfoldedJson_TNamed", rt._buildConfigBuilder(rt.getGundamModule()).toString()),
+                                                   "unfoldedJson_TNamed")
+    f.Close()
+
+
 def run_fit(R, s, dry=False):
-    """gundamFitter on the run's config, n_fits times: fit 0 from the prior values -> inputs/fit/fit.root; fit k > 0 from a throw
-    of the parameters around their priors (--kick-mc <kick> -s <fit_seed + k>: gundamFitter's throwMcBeforeFit) -> fit_<k>.root.
-    Each writes to a .running.root file, renamed when gundamFitter ends well."""
+    """GUNDAM's fit of the run's config (one_fit), n_fits times: fit 0 from the prior values -> inputs/fit/fit.root; fit k > 0 from
+    a throw of the parameters around their priors -> fit_<k>.root. Each writes to a .running.root file, renamed when the fit ends well."""
     out = Path(R) / "inputs/fit"; out.mkdir(parents=True, exist_ok=True); ws = workspace(s)
     for k in range(int(s.n_fits)):
         name = "fit" if k == 0 else f"fit_{k}"; f = out / f"{name}.root"
         if f.exists():
             print(f"fit {k}: {f} is there", flush=True); continue
-        cmd = ["gundamFitter", "-c", str(s.config), "-t", str(s.threads)] + (["--backend", "CUDA"] if s.gpu else [])
-        cmd += (["--kick-mc", str(s.kick), "-s", str(int(s.fit_seed) + k)] if k else []) + [str(a) for a in s.fitter_args]
-        cmd += ["-o", str(out / f"{name}.running.root")]
-        print(f"fit {k}: cd {ws} && {' '.join(cmd)} > {out / name}.log", flush=True)
+        print(f"fit {k}: {s.config} in {ws}" + (f", start thrown (kick {s.kick}, seed {int(s.fit_seed) + k})" if k else "")
+              + f" -> {f} (log {out / name}.log)", flush=True)
         if dry:
             continue
-        with open(out / f"{name}.log", "w") as log:
-            r = subprocess.run(cmd, cwd=ws, stdout=log, stderr=subprocess.STDOUT, check=False)
-        if r.returncode:
-            raise SystemExit(f"fit {k} failed (exit {r.returncode}): {out / name}.log")
+        p = multiprocessing.get_context("spawn").Process(
+            target=one_fit, args=(OmegaConf.to_container(s), ws, k, str(out / f"{name}.running.root"), str(out / f"{name}.log")))
+        p.start(); p.join()
+        if p.exitcode:
+            raise SystemExit(f"fit {k} failed (exit {p.exitcode}): {out / name}.log")
         (out / f"{name}.running.root").rename(f)
 
 
@@ -305,7 +338,7 @@ def make_start(llh, out, n1=30000, mirrors=(), pinned=True, phase_space_dim=(), 
 
 
 def fit_stats(path):
-    """(converged, -log L) of a gundamFitter output file (bestFitStats stores chi2 = -2 log L)."""
+    """(converged, -log L) of a fit file (bestFitStats stores chi2 = -2 log L)."""
     import ROOT
     f = ROOT.TFile(str(path)); t = f.Get("FitterEngine/postFit/bestFitStats"); t.GetEntry(0)
     out = bool(t.GetLeaf("fitConverged").GetValue()), t.GetLeaf("totalLikelihoodAtBestFit").GetValue() / 2
@@ -522,7 +555,7 @@ class FlowTrainer:
         if runtime is not None:
             s = OmegaConf.merge(s, {"config": str(runtime.absoluteConfigPath), "workspace": str(runtime.absoluteWorkDir),
                                     "threads": int(runtime.nCpuThreads),
-                                    "fitter_args": [a for p in runtime.absoluteOverridePaths for a in ("-of", str(p))]})
+                                    "overrides": [str(p) for p in runtime.absoluteOverridePaths]})
         s = OmegaConf.merge(s, overrides)
         if s.workspace:
             s.workspace = str(Path(s.workspace).resolve())
@@ -554,7 +587,7 @@ class FlowTrainer:
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="gunFlowsTrainer", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("-c", "--config-file", dest="config", help="gundamFitter config (relative to the workspace or the current folder)")
+    p.add_argument("-c", "--config-file", dest="config", help="GUNDAM fit config (relative to the workspace or the current folder)")
     p.add_argument("-o", "--out-dir", dest="run", required=True, help="run folder")
     p.add_argument("-t", "--nb-threads", dest="threads", type=int, help="GUNDAM threads")
     p.add_argument("--gpu", action="store_true", default=None, help="GUNDAM's CUDA backend and the flow on the GPU")
