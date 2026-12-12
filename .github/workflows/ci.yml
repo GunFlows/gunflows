@@ -84,15 +84,12 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.GUNDAM_INSTALL }}
-          key: gundam-${{ steps.gundam.outputs.sha }}-limits-ci-base-v1.0.0
+          key: gundam-${{ steps.gundam.outputs.sha }}-ci-base-v1.0.0
 
       - name: Build GUNDAM with its Python interface (as GUNDAM's docker/Dockerfile)
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           git clone --depth 1 --branch $GUNDAM_REF --recurse-submodules --shallow-submodules $GUNDAM_REPO $RUNNER_TEMP/gundam
-          # the two parameter-limit bindings gunflows needs, until they are in GUNDAM (as the Dockerfile)
-          sed -i 's|^  .def("getParameterValue", &Parameter::getParameterValue)$|&\n  .def("getParameterLimits", [](const Parameter\& this_){ return std::make_pair(this_.getParameterLimits().min, this_.getParameterLimits().max); })\n  .def("getPhysicalLimits", [](const Parameter\& this_){ return std::make_pair(this_.getPhysicalLimits().min, this_.getPhysicalLimits().max); })|' $RUNNER_TEMP/gundam/src/PythonInterface/src/PythonInterface.cpp
-          grep -c 'getParameterLimits\|getPhysicalLimits' $RUNNER_TEMP/gundam/src/PythonInterface/src/PythonInterface.cpp
           mkdir $RUNNER_TEMP/gundam_build && cd $RUNNER_TEMP/gundam_build
           cmake -D CMAKE_INSTALL_PREFIX=$GUNDAM_INSTALL \
             -D WITH_PYTHON_INTERFACE=ON -D WITH_PYTHON_TEST_VENV=OFF \

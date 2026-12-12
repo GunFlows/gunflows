@@ -2,7 +2,7 @@ ARG BASE=nadrino/gundam-ci-base:v1.0.0
 FROM ${BASE}
 ARG GPU=0
 ARG CUDA_ARCHS="86;89"
-ARG GUNDAM_REF=1b8a7ed0
+ARG GUNDAM_REF=bf8ca247
 
 RUN if [ "$GPU" = 1 ]; then \
       apt-get update \
@@ -17,10 +17,7 @@ RUN if [ "$GPU" = 1 ]; then \
 ENV PATH=/usr/local/cuda/bin:${PATH}
 
 RUN git clone -q --recurse-submodules -b experimental/BackendsImplementations https://github.com/gundam-organization/gundam.git /opt/gundam/src \
- && cd /opt/gundam/src && git checkout -q ${GUNDAM_REF} && git submodule update -q --init --recursive \
- && sed -i 's|^  .def("getParameterValue", &Parameter::getParameterValue)$|&\n  .def("getParameterLimits", [](const Parameter\& this_){ return std::make_pair(this_.getParameterLimits().min, this_.getParameterLimits().max); })\n  .def("getPhysicalLimits", [](const Parameter\& this_){ return std::make_pair(this_.getPhysicalLimits().min, this_.getPhysicalLimits().max); })|' \
-        src/PythonInterface/src/PythonInterface.cpp \
- && grep -q getPhysicalLimits src/PythonInterface/src/PythonInterface.cpp
+ && cd /opt/gundam/src && git checkout -q ${GUNDAM_REF} && git submodule update -q --init --recursive
 
 RUN cmake -S /opt/gundam/src -B /opt/gundam/build -D CMAKE_INSTALL_PREFIX=/opt/gundam/install -D CMAKE_BUILD_TYPE=Release \
           -D WITH_PYTHON_INTERFACE=ON -D pybind11_DIR="$(python3 -m pybind11 --cmakedir)" -D CMAKE_CUDA_ARCHITECTURES="${CUDA_ARCHS}" \

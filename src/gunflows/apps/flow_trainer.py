@@ -148,7 +148,6 @@ def one_fit(s, ws, k, path, log):
         pm.throwParameters()
         x = x0 + float(s["kick"]) * (pm.getParameterValues() - x0)
         free = np.array([not p.handle.isFixed() for p in pars]); pm.setParameterValues(np.where(free, x, x0))
-        g.getMinimizer().updateFitParameterSettings()   # the fit starts from the values set, not from the config's
     with rt.runFromWorkingDirectory():
         g.engine.fit()
     output.close()
