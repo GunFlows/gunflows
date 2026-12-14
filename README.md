@@ -19,7 +19,7 @@ pip install .          # from a checkout of this repo
 ```
 
 Requires Python >= 3.10. Pulls in `torch`, `hydra-core`, `omegaconf`, `numpy`,
-`scipy`, `matplotlib`, `normflows` and `gundam-interface` >= 0.14.0 (pure Python). No GUNDAM, no ROOT,
+`scipy`, `matplotlib`, `normflows` and `gundam-interface` >= 0.15.1 (pure Python). No GUNDAM, no ROOT,
 no container needed for the core library or the toy-likelihood demo.
 
 With GUNDAM: build GUNDAM with its Python interface as in its README (`$REPO_DIR`,
