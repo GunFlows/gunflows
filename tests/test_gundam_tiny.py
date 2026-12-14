@@ -4,7 +4,7 @@ The workspace is written here: 12 bins of a variable X, a normalization paramete
 Poisson likelihood, data = 1.1 x the prediction. Each bin is then its own problem with a closed-form minimum, so GUNDAM's fit and
 GUNDAM's likelihood seen through gunflows (the backend that the start, the training's workers and the check use) are checked
 against numbers computed here, not against GUNDAM itself. The flow models 4 of the parameters, the other 8 are its context.
-Needs GUNDAM's Python interface and gundamFitter (the CI job `gundam`); skipped without them.
+Needs GUNDAM's Python interface (the CI job `gundam`); skipped without it.
 """
 import json
 import shutil
@@ -15,8 +15,7 @@ import pytest
 
 GUNDAM = pytest.importorskip("GUNDAM")
 uproot = pytest.importorskip("uproot")
-pytestmark = pytest.mark.skipif(shutil.which("gundamFitter") is None or shutil.which("gunFlowsTrainer") is None,
-                                reason="needs gundamFitter and gunFlowsTrainer on PATH")
+pytestmark = pytest.mark.skipif(shutil.which("gunFlowsTrainer") is None, reason="needs gunFlowsTrainer on PATH")
 
 NB, SIGMA, SCALE = 12, 0.1, 1.1
 YIELD = 40.0 + 10.0 * np.arange(NB)   # prediction of bin k at the prior: two events of weight 20 + 5 k

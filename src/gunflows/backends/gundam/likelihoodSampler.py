@@ -1,8 +1,9 @@
-"""GUNDAM likelihood backend (gunflows.likelihood_sampler.base.LikelihoodSamplerProtocol), for GUNDAM `main`'s Python module.
-The only place in gunflows that imports GUNDAM and ROOT; imported only when a training or a check uses
-sampler_target: gunflows.backends.gundam.LikelihoodSampler."""
+"""GUNDAM likelihood backend (gunflows.likelihood_sampler.base.LikelihoodSamplerProtocol): GUNDAM's engine built through
+gundam_interface (GundamRuntime, GundamInterface). The only place in gunflows that imports GUNDAM and ROOT; imported only when a
+training or a check uses sampler_target: gunflows.backends.gundam.LikelihoodSampler."""
+from gundam_interface import GundamInterface, GundamLoader, GundamRuntime
 try:
-    import GUNDAM
+    GUNDAM = GundamLoader().importGundam()
 except ImportError:
     raise ImportError("GUNDAM module not found. Please ensure GUNDAM is properly installed and in your Python path.")
 try:
@@ -30,7 +31,8 @@ def pushd(path: str):
         os.chdir(prev)
 
 class LikelihoodSampler:
-    def __init__(self, config_file, override_files=None, threads=1, data_is_asimov=False, seed=None, llh_cwd=None, light_mode=False, gpu=False):
+    def __init__(self, config_file, override_files=None, threads=1, data_is_asimov=False, seed=None, llh_cwd=None, light_mode=False, gpu=False,
+                 backend=None):
         """
         Initialize the LikelihoodSampler with the given configuration.
         Parameters:
@@ -40,12 +42,11 @@ class LikelihoodSampler:
         - data_is_asimov: Boolean indicating if the data is Asimov (True) or real data (False).
         - seed: Random seed for reproducibility. If None, uses current time.
         - llh_cwd: Directory to change to before loading the config file. If None, uses current directory.
-        - gpu: run GUNDAM's propagation on the GPU (its cache manager; needs a CUDA build of GUNDAM), as gundamFitter --gpu.
+        - gpu: run GUNDAM's propagation on the GPU (its CUDA backend; needs a CUDA build of GUNDAM with backends).
+        - backend: GUNDAM's backend, "CPU", "CUDA" or "MPS"; None (default) keeps the GUNDAM config's choice. gpu=True means "CUDA".
         """
-        self.gpu = bool(gpu)
+        self.backend = backend or ("CUDA" if gpu else None)
         self.likelihood_interface = None
-        self.cb = None
-        self.cr = None
         self.fitter = None
         self.propagator = None
         self.fitter_root_file = None
@@ -67,25 +68,27 @@ class LikelihoodSampler:
 
     def _initialize(self, config_file, override_files, threads, data_is_asimov, seed, light_mode):
 
-        GUNDAM.setNumberOfThreads(threads)
-        if self.gpu:   # GUNDAM's cache manager, as gundamFitter --gpu
-            if not hasattr(GUNDAM, "enableLegacyCacheManager"):
-                raise RuntimeError("gpu=True needs GUNDAM.enableLegacyCacheManager(), which this GUNDAM build does not have")
-            GUNDAM.enableLegacyCacheManager()
-        GUNDAM.setLightOutputMode(True)
-        self.app = GUNDAM.GundamApp("GUNDAM: likelihood sampler")
-
         if light_mode:
             # use only one data file
             self.override_files.append("override/onlyRun5.yaml")
             print("LIGHT MODE: Using only one data file for faster initialization.", flush=True)
-        # read config from config file (.yaml) or Fitter output file (.root)
-        if config_file.endswith('.yaml'):
-            self.configure_using_yaml()
-        elif config_file.endswith('.root'):
-            self.configure_using_root()
-        else:
-            raise ValueError("Unsupported config file format. Use .yaml or .root")
+        # GUNDAM's engine from a config file (.yaml, .json) or a fitter output file (.root: its config, and its data histograms
+        # unless data_is_asimov), in the current folder (llh_cwd)
+        root = config_file.endswith('.root')
+        if not root and not data_is_asimov:
+            raise ValueError("Data is not set to Asimov, but no root file provided. Please provide a root file with data histograms.")
+        self.runtime = GundamRuntime(loader=GundamLoader(), workDir=os.getcwd(), nCpuThreads=int(threads),
+                                     configPath=None if root else config_file, outputRootPath=config_file if root else None,
+                                     overrideList=list(self.override_files), dataType="Asimov", loadDataHistograms=root and not data_is_asimov,
+                                     backend=self.backend)
+        print("GUNDAM config:", config_file, "overrides:", self.override_files, flush=True)
+        self.gundam = GundamInterface(self.runtime)
+        self.gundam.configure()
+        GUNDAM.setLightOutputMode(True)
+        self.app = GUNDAM.GundamApp("GUNDAM: likelihood sampler")
+        self.fitter = self.gundam.engine
+        if root:
+            self.read_fit_file()
 
 
 
@@ -102,25 +105,17 @@ class LikelihoodSampler:
         self._throw_chol = None
         print(f"Random seed set to: {seed}")
 
-        # If the input is a config file, with no Fitter output ROOT file, data HAS to be Asimov
-        if not self.data_is_asimov and self.fitter_root_file is None:
-            raise ValueError("Data is not set to Asimov, but no root file provided. Please provide a root file with data histograms.")
-
-        if self.fitter is None:
-            raise RuntimeError("Fitter engine is not configured properly.")
-
-        # Do I need this?
-        # fitter.getLikelihoodInterface().getModelPropagator().setEnableEigenToOrigInPropagate( false );
-
-        # Initialize the fitter engine and get the likelihood interface
-        self.fitter.initialize()
+        # Initialize the fitter engine (and, from a fit file, its data histograms) and get the likelihood interface
+        self.gundam.initialize()
+        if root and not data_is_asimov and hasattr(self.fitter, "getBackendsManager"):
+            self.fitter.getBackendsManager().updateDataHistograms()   # the fit file's data, loaded after the engine started, to the active backend (no effect on CPU; CUDA not yet tested)
         self.likelihood_interface = self.fitter.getLikelihoodInterface()
+        if root and not data_is_asimov:
+            print(self.likelihood_interface.getSampleBreakdownTable())
 
         # Get the model propagator from the likelihood interface
         self.propagator = self.likelihood_interface.getModelPropagator()
 
-        # The following needs the propagator to be initialized
-        self.load_data_histograms()
         self.likelihood_interface.propagateAndEvalLikelihood()
 
         # Load the postfit covariance matrix into the propagator
@@ -177,24 +172,6 @@ class LikelihoodSampler:
         ######################################
         #        INITIALIZATION DONE         #
         ######################################
-
-    def configure_using_yaml(self):
-        print("Using base config file:", self.config_file)
-
-        self.cb = GUNDAM.ConfigUtils.ConfigBuilder(self.config_file)
-        if (self.override_files is not None):
-            for override_file in self.override_files:
-                print("Using override:", override_file)
-                self.cb.override(override_file)
-
-        # Config reader setup:
-        self.cr = GUNDAM.ConfigUtils.ConfigReader(self.cb.getConfig())
-        self.cr.defineField(GUNDAM.ConfigUtils.ConfigReader.FieldDefinition("fitterEngineConfig"))
-        fitter_engine_config = self.cr.fetchValueConfigReader("fitterEngineConfig")
-        # Fitter setup:
-        self.fitter = GUNDAM.FitterEngine()
-        self.fitter.setConfig(fitter_engine_config)
-        self.fitter.configure()
 
     def inject_parameter_values(self, values):
         """
@@ -314,41 +291,11 @@ class LikelihoodSampler:
 
         return NLL_tot, NLL_stat, NLL_syst
 
-    def configure_using_root(self):
-        print("Extracting config from root file:", self.config_file)
+    def read_fit_file(self):
+        """The fit file's best-fit -log L and pre-fit covariance (its config and data histograms are read by GundamInterface)."""
         self.fitter_root_file = ROOT.TFile(self.config_file, "READ")
         if not self.fitter_root_file.IsOpen():
             raise FileNotFoundError(f"Could not open root file: {self.config_file}")
-
-        config_tnamed = self.fitter_root_file.Get("gundamFitter/unfoldedConfig_TNamed")
-        if not config_tnamed:
-            config_tnamed = self.fitter_root_file.Get("gundam/config_TNamed")
-        if not config_tnamed:
-            config_tnamed = self.fitter_root_file.Get("gundamFitter/unfoldedConfig_TNamed")
-        if not config_tnamed:
-            config_tnamed = self.fitter_root_file.Get("gundam/config/unfoldedJson_TNamed")
-        if not config_tnamed:
-            raise RuntimeError("Could not find config TNamed in the root file.")
-        else:
-            print("Found config TNamed in ROOT file")
-
-        # Read the configuration from the output file
-        config_json = GUNDAM.JsonType(config_tnamed.GetTitle())
-        if not config_json:
-            raise RuntimeError("Failed to read config JSON from TNamed title.")
-        self.cb = GUNDAM.ConfigUtils.ConfigBuilder(config_json)
-        for override_file in self.override_files:
-            print("Using override:", override_file)
-            self.cb.override(override_file)
-        self.cr = GUNDAM.ConfigUtils.ConfigReader(self.cb.getConfig())
-        self.cr.defineField(GUNDAM.ConfigUtils.ConfigReader.FieldDefinition("fitterEngineConfig"))
-        fitter_engine_config = self.cr.fetchValueConfigReader("fitterEngineConfig")
-        # Fitter setup:
-        self.fitter = GUNDAM.FitterEngine()
-        self.fitter.setConfig(fitter_engine_config)
-        self.fitter.configure()
-        self.fitter.getLikelihoodInterface().setForceAsimovData(True)
-
 
         # read best-fit NLL from file
         bf_lh_tree = self.fitter_root_file.Get("FitterEngine/postFit/bestFitStats")
@@ -393,7 +340,7 @@ class LikelihoodSampler:
         print("Post-Fit covariance matrix loaded.")
 
     def read_fit_result(self, fit_file):
-        """Best fit, post-fit covariance and convergence flag of another fit of the same likelihood (a gundamFitter output file,
+        """Best fit, post-fit covariance and convergence flag of another fit of the same likelihood (a fit file,
         e.g. from other starting values), read with this sampler's propagator; this sampler's own fit is left as it was."""
         own = self.fitter_root_file, self.postfit_parameter_values, self.postfit_covariance_matrix
         try:
@@ -474,61 +421,6 @@ class LikelihoodSampler:
                 values.append(par.getParameterValue())
         return values
 
-    def get_list_of_samples(self, propagator):
-        if propagator is None:
-            raise RuntimeError("The propagator object is not initialized.")
-        sample_names = []
-        samples = []
-        for sample in self.propagator.getSampleSet().getSampleList():
-            if not sample.isEnabled():
-                continue
-            sample_names.append(sample.getName())
-            samples.append(sample)
-        return sample_names, samples
-
-    def load_data_histograms(self):
-        # Set the data as asimov (prior)
-        if self.data_is_asimov:
-            print("Data is set to Asimov priors.")
-            return
-        else:
-            print("Loading data histograms from the input root file.")
-        if self.fitter_root_file is None:
-            print("WARNING: No root file provided. Data is set to Asimov priors.")
-            return
-        # Load data histograms from the root file
-        # Loop through the DATA samples
-        samples = list(self.likelihood_interface.getDataPropagator().getSampleSet().getSampleList())   # the data side of the sample pairs, same order
-        sample_names = [sample.getName() for sample in samples]
-        for sample_name, sample in zip(sample_names, samples):
-            # Skip if the sample is not enabled
-            if not sample.isEnabled():
-                continue
-            # Get the data histogram for the sample
-            data_histogram = self.fitter_root_file.Get(f"FitterEngine/preFit/data/{sample_name}/histogram")
-            if not data_histogram:
-                raise RuntimeError(f"Data histogram for sample '{sample_name}' not found in the root file.")
-            # sanity check: the data histogram must have the same binning as the model histogram
-            n_bins_data = data_histogram.GetNbinsX() # ROOT function of TH1D class
-            n_bins_model = sample.getHistogram().getNbBins() # GUNDAM function of Histogram class
-            if n_bins_data != n_bins_model:
-                raise RuntimeError(f"Data histogram for sample '{sample_name}' has {n_bins_data} bins, but model histogram has {n_bins_model} bins.\nPossible mismatch in fitter and LH sampelr configs!")
-            bin_content_list = sample.getHistogram().getBinContentList()
-            # loop and replace contents
-            # print(sample.getSummary())
-            print(f"Replacing data histogram contents for sample {sample_name}. bins: {n_bins_data}. ")
-            for i in range(n_bins_data):
-                bin_content = data_histogram.GetBinContent(i+1)
-                bin_error = data_histogram.GetBinError(i+1)
-                current_bin_content = bin_content_list[i].sumWeights
-                current_bin_error = bin_content_list[i].sqrtSumSqWeights
-                # print(f"DEBUG| bin {i}: {current_bin_content:.2f} -> {bin_content:.2f} | {current_bin_error:.2f} -> {bin_error:.2f}")
-                bin_content_list[i].sumWeights = bin_content  # this replaces the bin content in the sample histogram
-                bin_content_list[i].sqrtSumSqWeights = bin_error  # I THINK this should be the bin error...
-            # print(sample.getSummary())
-        print(self.likelihood_interface.getSampleBreakdownTable())
-
-
     def throw_one_from_covariance(self, printout=False, max_tries=100000):
         """One throw x = bestfit + L z from the post-fit covariance (L its Cholesky factor over the free parameters, z ~ N(0, I)),
         redrawn while x is outside the parameters' domain. Returns (x, weights, chi2): weights[i] = z_i^2 (0 for parameters fixed in
@@ -593,47 +485,5 @@ class LikelihoodSampler:
                 print(f"Sample {i}/{n}: NLL = {NLL_tot:.2f}, gNLL = {sum(weight for weight in weights):.2f}, Params = {big_vector_summary(params)}")
         return params_list, weights_list, NLL_tot_list
 
-    def generate_dataset_dictionary(self, params_list, baseline_NLL_list, NLL_tot_list):
-        """
-        Generate a dataset dictionary from the lists of parameters, weights, and NLL values, plus the covariance matrix and the best fit parameter values.
-        Dictionary structure:
-        {
-            "data": parameter values in the real space (params_list) [N,711]
-            "log_p": negative-log likelihood (NLL_tot_list) [N,1]
-            "log_q": negative-log sampling probability (baseline_NLL_list) [N,1]
-            "cov": post-fit covariance matrix (self.postfit_covariance_matrix) [711,711]
-            "mean": parameter values at best-fit (self.postfit_parameter_values)  [1,711]
-            "par_names": names of the parameters (self.get_parameter_names) [1,711]
-            "bestfit_nll": negative-log likelihood at best fit (self.likelihood_at_bestfit) [1,1]
-        }
-        """
-        if self.postfit_covariance_matrix is None:
-            raise RuntimeError("Postfit covariance matrix is not set. Please load it first.")
-        if self.postfit_parameter_values is None:
-            raise RuntimeError("Postfit parameter values are not set. Please load them first.")
-        if len(params_list) != len(baseline_NLL_list) or len(params_list) != len(NLL_tot_list):
-            raise ValueError("The lengths of params_list, baseline_NLL_list, and NLL_tot_list must be the same.")
-
-        # printout shape of all lists
-        print(f"data shape: {len(params_list)} x {len(params_list[0])} ")
-        print(f"log_q shape: {len(baseline_NLL_list)} ")
-        print(f"log_p shape: {len(NLL_tot_list)} ")
-        print(f"cov shape: {len(self.postfit_covariance_matrix)} x {len(self.postfit_covariance_matrix[0])} ")
-        print(f"mean shape: {len(self.postfit_parameter_values)} ")
-        print(f"par_names shape: {len(self.get_parameter_names())} ")
-
-        dataset_dict = {
-            "data": params_list,
-            "log_p": NLL_tot_list,
-            "log_q": baseline_NLL_list,
-            "cov": self.postfit_covariance_matrix,
-            "mean": self.postfit_parameter_values,
-            "par_names": self.get_parameter_names(),
-            "bestfit_nll": self.likelihood_at_bestfit
-        }
-        return dataset_dict
-
     def get_gundam_config_yaml(self):
-        if self.cb is None:
-            raise RuntimeError("ConfigBuilder is not initialized.")
-        return self.cb.toString()
+        return self.runtime._buildConfigBuilder(GUNDAM).toString()

@@ -67,8 +67,8 @@ jobs:
     runs-on: ubuntu-latest
     container: nadrino/gundam-ci-base:v1.0.0   # GUNDAM's own CI image: ROOT, pybind11, uproot in its Python
     env:
-      GUNDAM_REPO: https://github.com/Mathiaselbaz/gundam.git   # fork until feature/gunflowsInterface is merged; then gundam-organization/gundam.git
-      GUNDAM_REF: feature/gunflowsInterface   # needs its getParameterLimits and getPhysicalLimits commit (6740149f); then main
+      GUNDAM_REPO: https://github.com/gundam-organization/gundam.git
+      GUNDAM_REF: experimental/BackendsImplementations   # GUNDAM's CPU and CUDA backends
       GUNDAM_INSTALL: /opt/gundam
 
     steps:
@@ -109,7 +109,7 @@ jobs:
 
       - name: gunFlowsTrainer on a tiny GUNDAM likelihood
         run: |
-          python -c "import GUNDAM; print(GUNDAM.__file__)" && command -v gundamFitter gunFlowsTrainer   # the test skips without them
+          python -c "import GUNDAM; print(GUNDAM.__file__)" && command -v gunFlowsTrainer   # the test skips without them
           python -m pytest -v -s tests/test_gundam_tiny.py
 
   build:
